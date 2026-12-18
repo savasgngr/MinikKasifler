@@ -1,0 +1,2 @@
+plugins { id 'com.android.application' }
+android { namespace 'com.savasgngr.minikkasifler'; compileSdk 35; defaultConfig { applicationId 'com.savasgngr.minikkasifler'; minSdk 23; targetSdk 34; versionCode 1; versionName '0.1' } }
