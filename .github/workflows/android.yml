@@ -30,6 +30,8 @@ jobs:
               subprocess.run(['curl','--fail','--location','--retry','3','--user-agent','MinikKasifler/3.0 (https://github.com/savasgngr/MinikKasifler)','-o','/tmp/'+key+'.audio',url],check=True)
               subprocess.run(['ffmpeg','-y','-i','/tmp/'+key+'.audio','-t','4','-ac','1','-c:a','libvorbis','app/src/main/assets/'+key+'.ogg'],check=True)
           PY
+      - name: Bundle licensed animal photographs
+        run: python3 scripts/animal_photos.py
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
