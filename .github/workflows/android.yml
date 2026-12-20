@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,8 +32,18 @@ jobs:
               subprocess.run(['curl','--fail','--location','--retry','3','--user-agent','MinikKasifler/3.0 (https://github.com/savasgngr/MinikKasifler)','-o','/tmp/'+key+'.audio',url],check=True)
               subprocess.run(['ffmpeg','-y','-i','/tmp/'+key+'.audio','-t','4','-ac','1','-c:a','libvorbis','app/src/main/assets/'+key+'.ogg'],check=True)
           PY
-      - name: Bundle licensed animal photographs
-        run: python3 scripts/animal_photos.py
+      - name: Import animal photos once and persist in repository
+        timeout-minutes: 15
+        run: |
+          set -e
+          if [ ! -f app/src/main/assets/animal_photo_credits.json ] || [ "$(find app/src/main/assets -name 'photo_*.jpg' | wc -l)" -ne 16 ]; then
+            python3 -u scripts/animal_photos.py
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add app/src/main/assets/photo_*.jpg app/src/main/assets/animal_photo_credits.json
+            git commit -m 'Bundle animal photographs and source license metadata'
+            git push origin HEAD:main
+          fi
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
