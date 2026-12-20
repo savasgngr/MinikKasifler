@@ -47,9 +47,38 @@ jobs:
                   if os.path.exists(out): os.remove(out)
                   continue
               credits.append({'animal':key,'source':url,'credit':filename})
-          available=[key for key in sources if os.path.isfile('app/src/main/assets/'+key+'.ogg') and os.path.getsize('app/src/main/assets/'+key+'.ogg')>0]
-          print('Advanced animal sounds:',available,flush=True)
-          assert len(available)>=6, 'At least six advanced animal sounds required'
+          # Wikimedia Commons: accept only reusable recordings with explicit license metadata.
+          import urllib.request, re
+          queries={'donkey':'donkey braying','wolf':'wolf howling','tiger':'tiger roar','seal':'seal vocalization','eagle':'eagle call','penguin':'penguin call','camel':'camel vocalization','fox':'fox bark','lion':'lion roar','bear':'bear growl','elephant':'elephant trumpet','monkey':'monkey call','dolphin':'dolphin whistle'}
+          for key,query in queries.items():
+              out='app/src/main/assets/'+key+'.ogg'
+              if os.path.isfile(out) and os.path.getsize(out)>0: continue
+              try:
+                  params={'action':'query','generator':'search','gsrsearch':query+' filetype:audio','gsrnamespace':6,'gsrlimit':8,'prop':'imageinfo','iiprop':'url|extmetadata','format':'json'}
+                  req=urllib.request.Request('https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode(params),headers={'User-Agent':'MinikKasifler/1.0 educational audio collection (https://github.com/savasgngr/MinikKasifler)'})
+                  data=json.load(urllib.request.urlopen(req,timeout=25))
+                  for page in data.get('query',{}).get('pages',{}).values():
+                      info=page['imageinfo'][0]
+                      meta=info.get('extmetadata',{})
+                      license=meta.get('LicenseShortName',{}).get('value','')
+                      if not license.startswith(('CC BY','CC0','Public domain')): continue
+                      if 'NC' in license or 'ND' in license: continue
+                      if key not in page['title'].lower(): continue
+                      raw='/tmp/'+key+'.audio'
+                      if subprocess.run(['curl','-fL','--max-time','35','-o',raw,info['url']]).returncode: continue
+                      if subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-t','5','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode:
+                          if os.path.exists(out): os.remove(out)
+                          continue
+                      credits.append({'animal':key,'title':page['title'],'source':info.get('descriptionurl',info['url']),'license':license,'author':meta.get('Artist',{}).get('value','')})
+                      break
+              except Exception as exc: print(key,exc,flush=True)
+          old='dog cat cow sheep chicken duck horse goat lion bear elephant monkey dolphin'.split()
+          new='rooster owl frog turkey goose zebra parrot donkey wolf tiger seal eagle penguin camel fox'.split()
+          def verified(keys):
+              return [k for k in keys if os.path.isfile('app/src/main/assets/'+k+'.ogg') and os.path.getsize('app/src/main/assets/'+k+'.ogg')>0 and subprocess.run(['ffprobe','-v','error','app/src/main/assets/'+k+'.ogg']).returncode==0]
+          first,second=verified(old),verified(new)
+          print('Level 3:',first,'Level 8:',second,flush=True)
+          assert len(first)>=10 and len(second)>=10, 'Each sound level requires ten distinct animals'
           with open('app/src/main/assets/animal-audio-credits.json','w') as f: json.dump(credits,f,indent=2)
           PY
       - name: Verify animal PNG assets
