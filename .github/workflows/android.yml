@@ -32,19 +32,11 @@ jobs:
               subprocess.run(['curl','--fail','--location','--retry','3','--user-agent','MinikKasifler/3.0 (https://github.com/savasgngr/MinikKasifler)','-o','/tmp/'+key+'.audio',url],check=True)
               subprocess.run(['ffmpeg','-y','-i','/tmp/'+key+'.audio','-t','4','-ac','1','-c:a','libvorbis','app/src/main/assets/'+key+'.ogg'],check=True)
           PY
-      - name: Bundle cartoon animal characters
-        timeout-minutes: 8
+      - name: Verify animal PNG assets
         run: |
-          sudo apt-get install -y librsvg2-bin
-          python3 scripts/cartoon_animals.py
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git rm -f --ignore-unmatch 'app/src/main/assets/photo_*.jpg' app/src/main/assets/animal_photo_credits.json app/src/main/assets/photo_revision_2.txt scripts/animal_photos.py scripts/replace_animal_photos.py
-          git add app/src/main/assets/cartoon_*.png app/src/main/assets/cartoon_credits.txt
-          if ! git diff --cached --quiet; then
-            git commit -m 'Replace photograph assets with cartoon animals'
-            git push origin HEAD:main
-          fi
+          for animal in elephant lion cow cat dog horse sheep goat chicken duck monkey giraffe rabbit bear dolphin fish; do
+            test -s "app/src/main/assets/cartoon_${animal}.png" || exit 1
+          done
       - name: Build APK with cached dependencies and bounded retry
         timeout-minutes: 20
         run: |
