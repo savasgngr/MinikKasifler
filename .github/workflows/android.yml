@@ -72,6 +72,18 @@ jobs:
                       credits.append({'animal':key,'title':page['title'],'source':info.get('descriptionurl',info['url']),'license':license,'author':meta.get('Artist',{}).get('value','')})
                       break
               except Exception as exc: print(key,exc,flush=True)
+          import pathlib
+          if subprocess.run(['git','clone','--depth','1','https://github.com/abbas-research/EchoZoo.git','/tmp/echozoo']).returncode==0:
+              for p in pathlib.Path('/tmp/echozoo').rglob('*'):
+                  if p.suffix.lower() not in ('.mp3','.wav','.ogg','.m4a'): continue
+                  key=p.stem.lower().replace('-sound','').replace('_sound','')
+                  if key=='hen': key='chicken'
+                  if key not in 'bear camel cat cow dog duck elephant frog goat chicken horse lion monkey owl rooster tiger wolf'.split(): continue
+                  out='app/src/main/assets/'+key+'.ogg'
+                  if os.path.isfile(out) and os.path.getsize(out)>0: continue
+                  if subprocess.run(['ffmpeg','-v','error','-y','-i',str(p),'-t','5','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode==0:
+                      credits.append({'animal':key,'source':'https://github.com/abbas-research/EchoZoo','file':str(p.relative_to('/tmp/echozoo')),'license':'CC0 (repository README)'})
+                  elif os.path.exists(out): os.remove(out)
           old='dog cat cow sheep chicken duck horse goat lion bear elephant monkey dolphin'.split()
           new='rooster owl frog turkey goose zebra parrot donkey wolf tiger seal eagle penguin camel fox'.split()
           def verified(keys):
