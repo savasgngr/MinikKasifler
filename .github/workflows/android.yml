@@ -44,7 +44,15 @@ jobs:
             git commit -m 'Bundle animal photographs and source license metadata'
             git push origin HEAD:main
           fi
-      - run: gradle assembleDebug
+      - name: Build APK with cached dependencies and bounded retry
+        timeout-minutes: 20
+        run: |
+          if gradle assembleDebug --offline; then exit 0; fi
+          for attempt in 1 2 3; do
+            if gradle assembleDebug --max-workers=2; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 45)); fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: MinikKasifler
