@@ -35,7 +35,11 @@ jobs:
               assert digest not in hashes
               hashes.add(digest)
           import json, urllib.request
-          manifest=json.load(urllib.request.urlopen('https://zoosounds.org/sources/manifest.json',timeout=30))
+          try:
+              manifest=json.load(urllib.request.urlopen('https://zoosounds.org/sources/manifest.json',timeout=30))
+          except Exception as exc:
+              print('Optional sound source unavailable:',exc)
+              manifest={'files':[]}
           wanted={'rooster','lion','elephant','monkey','bear','dolphin','giraffe','donkey','goose','turkey','camel','llama','hamster','parrot','tiger','zebra','wolf','fox','leopard','rhino','hippo','kangaroo','whale','seal','penguin','eagle','flamingo','turtle','crocodile'}
           credits=[]
           for key in sorted(wanted):
@@ -56,9 +60,9 @@ jobs:
                       if os.path.exists(out): os.remove(out)
                       print(key,exc,flush=True)
           wolf='https://raw.githubusercontent.com/vdovinds/animal-sounds-for-kids/main/audio/wolf-animal.wav'
-          subprocess.run(['curl','-fL','--retry','3','-o','/tmp/wolf.wav',wolf],check=True)
-          subprocess.run(['ffmpeg','-v','error','-y','-i','/tmp/wolf.wav','-c:a','libvorbis','app/src/main/assets/wolf.ogg'],check=True)
-          credits.append({'animal':'wolf','source_url':wolf,'author':'U.S. Fish and Wildlife Service','license':'PD-USGov'})
+          if subprocess.run(['curl','-fL','--retry','2','--max-time','45','-o','/tmp/wolf.wav',wolf]).returncode==0:
+              if subprocess.run(['ffmpeg','-v','error','-y','-i','/tmp/wolf.wav','-c:a','libvorbis','app/src/main/assets/wolf.ogg']).returncode==0:
+                  credits.append({'animal':'wolf','source_url':wolf,'author':'U.S. Fish and Wildlife Service','license':'PD-USGov'})
           with open('app/src/main/assets/animal-audio-credits.json','w') as f: json.dump(credits,f,ensure_ascii=False,indent=2)
           PY
       - name: Verify animal PNG assets
