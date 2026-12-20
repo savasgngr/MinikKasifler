@@ -44,6 +44,17 @@ jobs:
             git commit -m 'Bundle animal photographs and source license metadata'
             git push origin HEAD:main
           fi
+      - name: Replace incorrect animal images with pinned sources
+        timeout-minutes: 12
+        run: |
+          if [ ! -f app/src/main/assets/photo_revision_2.txt ]; then
+            python3 -u scripts/replace_animal_photos.py
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add app/src/main/assets/photo_*.jpg app/src/main/assets/animal_photo_credits.json app/src/main/assets/photo_revision_2.txt
+            git commit -m 'Replace incorrect animal image assets'
+            git push origin HEAD:main
+          fi
       - name: Build APK with cached dependencies and bounded retry
         timeout-minutes: 20
         run: |
