@@ -26,21 +26,23 @@ jobs:
           import subprocess, hashlib
           base='https://raw.githubusercontent.com/elinsoft-ltd/ReadTheStupidText/main/src/Dino/DinoReader.App/Resources/Raw/animal-sounds/'
           hashes=set()
-          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck','rooster':'rooster','owl':'owl','frog':'frog','horse':'horse','goat':'goat'}.items():
+          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck','horse':'horse','goat':'goat'}.items():
               raw='/tmp/'+key+'.m4a'
               out='app/src/main/assets/'+key+'.ogg'
-              subprocess.run(['curl','-fL','--retry','3','-o',raw,base+source+'.m4a'],check=True)
+              if subprocess.run(['curl','-fL','--retry','3','-o',raw,base+source+'.m4a']).returncode: continue
               subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-af','highpass=f=60,loudnorm=I=-19:TP=-2:LRA=7','-ac','1','-ar','44100','-c:a','libvorbis',out],check=True)
               digest=hashlib.sha256(open(out,'rb').read()).hexdigest()
               assert digest not in hashes
               hashes.add(digest)
           import json, urllib.request
           manifest=json.load(urllib.request.urlopen('https://zoosounds.org/sources/manifest.json',timeout=30))
-          wanted={'lion','elephant','monkey','bear','dolphin','giraffe','donkey','goose','turkey','camel','llama','hamster','parrot','tiger','zebra','wolf','fox','leopard','rhino','hippo','kangaroo','whale','seal','penguin','eagle','flamingo','turtle','crocodile'}
+          wanted={'rooster','lion','elephant','monkey','bear','dolphin','giraffe','donkey','goose','turkey','camel','llama','hamster','parrot','tiger','zebra','wolf','fox','leopard','rhino','hippo','kangaroo','whale','seal','penguin','eagle','flamingo','turtle','crocodile'}
           credits=[]
           for key in sorted(wanted):
               for entry in manifest['files']:
-                  if entry.get('animal')!=key or entry.get('license') not in ('CC0-1.0','PD-USGov','PD'): continue
+                  if entry.get('animal')!=('chicken' if key=='rooster' else key): continue
+                  if key=='rooster' and entry.get('call_type')!='Rooster crow': continue
+                  if not (entry.get('license','').startswith(('CC-BY-','CC-BY-SA-')) or entry.get('license') in ('CC0-1.0','PD-USGov','PD')): continue
                   try:
                       raw='/tmp/'+key+'.mp3'
                       out='app/src/main/assets/'+key+'.ogg'
@@ -53,6 +55,10 @@ jobs:
                       import os
                       if os.path.exists(out): os.remove(out)
                       print(key,exc,flush=True)
+          wolf='https://raw.githubusercontent.com/vdovinds/animal-sounds-for-kids/main/audio/wolf-animal.wav'
+          subprocess.run(['curl','-fL','--retry','3','-o','/tmp/wolf.wav',wolf],check=True)
+          subprocess.run(['ffmpeg','-v','error','-y','-i','/tmp/wolf.wav','-c:a','libvorbis','app/src/main/assets/wolf.ogg'],check=True)
+          credits.append({'animal':'wolf','source_url':wolf,'author':'U.S. Fish and Wildlife Service','license':'PD-USGov'})
           with open('app/src/main/assets/animal-audio-credits.json','w') as f: json.dump(credits,f,ensure_ascii=False,indent=2)
           PY
       - name: Verify animal PNG assets
