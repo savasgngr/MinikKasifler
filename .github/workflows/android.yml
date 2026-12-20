@@ -19,14 +19,14 @@ jobs:
           gradle-version: '8.9'
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Bundle nine CC0 animal recordings
+      - name: Bundle animal recordings
         run: |
           mkdir -p app/src/main/assets
           python3 - <<'PY'
           import subprocess, hashlib
           base='https://raw.githubusercontent.com/elinsoft-ltd/ReadTheStupidText/main/src/Dino/DinoReader.App/Resources/Raw/animal-sounds/'
           hashes=set()
-          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck','rooster':'rooster','owl':'owl','frog':'frog'}.items():
+          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck','rooster':'rooster','owl':'owl','frog':'frog','horse':'horse','goat':'goat'}.items():
               raw='/tmp/'+key+'.m4a'
               out='app/src/main/assets/'+key+'.ogg'
               subprocess.run(['curl','-fL','--retry','3','-o',raw,base+source+'.m4a'],check=True)
@@ -34,6 +34,26 @@ jobs:
               digest=hashlib.sha256(open(out,'rb').read()).hexdigest()
               assert digest not in hashes
               hashes.add(digest)
+          import json, urllib.request
+          manifest=json.load(urllib.request.urlopen('https://zoosounds.org/sources/manifest.json',timeout=30))
+          wanted={'lion','elephant','monkey','bear','dolphin','giraffe','donkey','goose','turkey','camel','llama','hamster','parrot','tiger','zebra','wolf','fox','leopard','rhino','hippo','kangaroo','whale','seal','penguin','eagle','flamingo','turtle','crocodile'}
+          credits=[]
+          for key in sorted(wanted):
+              for entry in manifest['files']:
+                  if entry.get('animal')!=key or entry.get('license') not in ('CC0-1.0','PD-USGov','PD'): continue
+                  try:
+                      raw='/tmp/'+key+'.mp3'
+                      out='app/src/main/assets/'+key+'.ogg'
+                      subprocess.run(['curl','-fL','--retry','2','--max-time','45','-o',raw,'https://zoosounds.org'+entry['file']],check=True)
+                      subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-t','5','-af','loudnorm=I=-19:TP=-2:LRA=7','-ac','1','-ar','44100','-c:a','libvorbis',out],check=True)
+                      credits.append(entry)
+                      print('Added',key,flush=True)
+                      break
+                  except Exception as exc:
+                      import os
+                      if os.path.exists(out): os.remove(out)
+                      print(key,exc,flush=True)
+          with open('app/src/main/assets/animal-audio-credits.json','w') as f: json.dump(credits,f,ensure_ascii=False,indent=2)
           PY
       - name: Verify animal PNG assets
         run: |
