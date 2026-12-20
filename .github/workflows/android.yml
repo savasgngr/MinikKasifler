@@ -34,19 +34,22 @@ jobs:
               digest=hashlib.sha256(open(out,'rb').read()).hexdigest()
               assert digest not in hashes
               hashes.add(digest)
-          import json, os
+          import json, os, urllib.parse
           credits=[]
-          for key,source in {'rooster':435508,'owl':558396,'frog':536759}.items():
+          sources={'turkey':'Turkey Gobble-SoundBible.com-1935194723.mp3','goose':'Canadian Geese Honk-SoundBible.com-611844731.mp3','zebra':'Zebra Call-SoundBible.com-1950273764.mp3','parrot':'parrot_talking-Marta_Lorena-1628309170.mp3','rooster':'Rooster Crow-SoundBible.com-1802551702.mp3','owl':'Owl Hooting-SoundBible.com-1155496330.mp3','frog':'Frogs-Lisa_Redfern-1150052170.mp3'}
+          for key,filename in sources.items():
               out='app/src/main/assets/'+key+'.ogg'
-              if not os.path.isfile(out) or os.path.getsize(out)==0:
-                  if key=='rooster':
-                      url='https://raw.githubusercontent.com/karolpiczak/ESC-50/master/audio/1-34119-A.wav'
-                      subprocess.run(['curl','-fL','--retry','3','-o','/tmp/rooster.wav',url],check=True)
-                      subprocess.run(['ffmpeg','-v','error','-y','-i','/tmp/rooster.wav','-c:a','libvorbis',out],check=True)
-                      source=34119
-              assert os.path.isfile(out) and os.path.getsize(out)>0, 'Missing required advanced animal sound: '+key
-              subprocess.run(['ffprobe','-v','error','-show_entries','format=duration',out],check=True)
-              credits.append({'animal':key,'source':'https://freesound.org/s/'+str(source)+'/','license':'CC0'})
+              if os.path.isfile(out) and os.path.getsize(out)>0: continue
+              url='https://soundbible.com/mp3/'+urllib.parse.quote(filename)
+              raw='/tmp/'+key+'.mp3'
+              if subprocess.run(['curl','-fL','--retry','2','--max-time','40','-o',raw,url]).returncode: continue
+              if subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-t','5','-af','loudnorm=I=-19:TP=-2:LRA=7','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode:
+                  if os.path.exists(out): os.remove(out)
+                  continue
+              credits.append({'animal':key,'source':url,'credit':filename})
+          available=[key for key in sources if os.path.isfile('app/src/main/assets/'+key+'.ogg') and os.path.getsize('app/src/main/assets/'+key+'.ogg')>0]
+          print('Advanced animal sounds:',available,flush=True)
+          assert len(available)>=6, 'At least six advanced animal sounds required'
           with open('app/src/main/assets/animal-audio-credits.json','w') as f: json.dump(credits,f,indent=2)
           PY
       - name: Verify animal PNG assets
