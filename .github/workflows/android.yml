@@ -19,14 +19,14 @@ jobs:
           gradle-version: '8.9'
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Bundle six CC0 animal recordings
+      - name: Bundle nine CC0 animal recordings
         run: |
           mkdir -p app/src/main/assets
           python3 - <<'PY'
           import subprocess, hashlib
           base='https://raw.githubusercontent.com/elinsoft-ltd/ReadTheStupidText/main/src/Dino/DinoReader.App/Resources/Raw/animal-sounds/'
           hashes=set()
-          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck'}.items():
+          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck','rooster':'rooster','owl':'owl','frog':'frog'}.items():
               raw='/tmp/'+key+'.m4a'
               out='app/src/main/assets/'+key+'.ogg'
               subprocess.run(['curl','-fL','--retry','3','-o',raw,base+source+'.m4a'],check=True)
