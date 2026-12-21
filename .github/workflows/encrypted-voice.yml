@@ -1,6 +1,9 @@
 name: Encrypted missing voice generation
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/encrypted-voice.yml'
 permissions:
   contents: read
 jobs:
