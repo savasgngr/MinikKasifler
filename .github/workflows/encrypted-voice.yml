@@ -1,13 +1,24 @@
 name: Encrypted missing voice generation
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/encrypted-voice.yml'
 permissions:
   contents: read
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate secrets before expensive generation
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          if [ "${#VOICE_ENCRYPTION_KEY}" -lt 32 ]; then
+            echo 'Encryption secret must contain at least 32 characters.'
+            exit 1
+          fi
+          test -n "$VOICE_REPO_TOKEN"
   voice:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
