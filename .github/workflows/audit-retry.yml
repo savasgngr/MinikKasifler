@@ -17,13 +17,15 @@ jobs:
           run-id: 50899992169
           pattern: retry-voice-*
           path: /tmp/encrypted
-      - run: pip install cryptography
+      - run: |
+          pip install cryptography
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Verify and clean recordings
         env:
           VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
         run: |
           python - <<'PY'
-          import os, pathlib, tarfile, io, json, wave, array, math
+          import os, pathlib, tarfile, io, json, wave, array, math, subprocess
           from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
           from cryptography.hazmat.primitives.ciphers.aead import AESGCM
           password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
@@ -41,10 +43,11 @@ jobs:
                   for r in rows:
                       expected.add(r['expected'])
                       if not r['accepted']: continue
-                      with wave.open(io.BytesIO(t.extractfile(r['file']).read()),'rb') as w:
-                          if w.getsampwidth()!=2 or w.getnchannels()!=1: continue
-                          rate=w.getframerate()
-                          samples=array.array('h',w.readframes(w.getnframes()))
+                      raw=t.extractfile(r['file']).read()
+                      pcm=subprocess.run(['ffmpeg','-v','error','-i','pipe:0','-ac','1','-ar','24000','-c:a','pcm_s16le','-f','s16le','pipe:1'],input=raw,stdout=subprocess.PIPE,check=True).stdout
+                      rate=24000
+                      samples=array.array('h',pcm)
+
                       if not samples or max(map(abs,samples))<100: continue
                       n=min(len(samples),int(rate*.08))
                       for i in range(n): samples[len(samples)-n+i]=int(samples[len(samples)-n+i]*(n-i-1)/n)
