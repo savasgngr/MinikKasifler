@@ -1,0 +1,181 @@
+name: Fragment synthesis of 18 missing voices
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/fragment-18-voice.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate secrets before expensive generation
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          if [ "${#VOICE_ENCRYPTION_KEY}" -lt 32 ]; then
+            echo 'Encryption secret must contain at least 32 characters.'
+            exit 1
+          fi
+          test -n "$VOICE_REPO_TOKEN"
+  voice:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]
+    env:
+      SHARD: ${{ matrix.shard }}
+      HF_HUB_DISABLE_XET: '1'
+      PIP_NO_CACHE_DIR: '1'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libsndfile1
+          pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install chatterbox-tts faster-whisper cryptography
+      - name: Fetch private reference
+        env:
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          test -n "$VOICE_REPO_TOKEN"
+          curl --fail --silent --show-error -H "Authorization: Bearer $VOICE_REPO_TOKEN" -H "Accept: application/vnd.github.raw+json" https://api.github.com/repos/savasgngr/-MinikKasifler-Voice/contents/reference.wav -o /tmp/reference.wav
+          ffmpeg -loglevel error -y -i /tmp/reference.wav -ac 1 -ar 24000 -af "highpass=f=75,lowpass=f=9500,afftdn=nr=10:nf=-40" /tmp/reference-clean.wav
+          rm /tmp/reference.wav
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51853828555
+          name: audited-individual20-voice
+          path: /tmp/audited
+      - name: Read remaining phrases
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, io, tarfile, json
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          b=pathlib.Path('/tmp/audited/audited.enc').read_bytes()
+          assert b[:6]==b'VOICE1'
+          key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(os.environ['VOICE_ENCRYPTION_KEY'].encode())
+          with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+              missing=json.load(t.extractfile('report.json'))['missing']
+          assert len(missing)==18
+          pathlib.Path('/tmp/missing.json').write_text(json.dumps(missing))
+          PY
+      - name: Generate privately
+        run: |
+          mkdir -p output
+          python - <<'PY' >/tmp/voice-private.log 2>&1
+          import subprocess, re, json, os, unicodedata
+          import torch
+          import torchaudio
+          from faster_whisper import WhisperModel
+          from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+          torch.set_num_threads(2)
+          asr = WhisperModel("medium", device="cpu", compute_type="int8")
+          def norm(s):
+              return re.sub(r"[^\w]+", " ", unicodedata.normalize("NFC",s).lower().replace("i\u0307","i")).strip()
+          def recognize(path, lang="tr"):
+              segs, _ = asr.transcribe(path, language=lang, beam_size=3, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
+              segs = list(segs)
+              return " ".join(s.text for s in segs).strip(), [w for s in segs for w in (s.words or [])]
+          model = ChatterboxMultilingualTTS.from_pretrained(device="cpu")
+          os.makedirs("output/verified",exist_ok=True)
+          os.makedirs("output/rejected",exist_ok=True)
+          report=[]
+          phrases = json.load(open('/tmp/missing.json'))
+          for i, phrase in enumerate(phrases):
+              if i != int(os.environ['SHARD']): continue
+              print(f"Generating item {i+1}/{len(phrases)}",flush=True)
+              lang = "en" if phrase in ["Elephant","Cat","Dog","Cow","Horse","Sheep","Lion","Fish","Dolphin","Rabbit","Chicken","Duck","Goat","Bear","Monkey","Giraffe"] + ["Donkey","Rooster","Goose","Turkey","Camel","Llama","Hamster","Parrot","Tiger","Zebra","Wolf","Fox","Leopard","Rhino","Hippo","Kangaroo","Whale","Shark","Octopus","Crab","Starfish","Seahorse","Seal","Jellyfish","Penguin","Owl","Eagle","Flamingo","Turtle","Crocodile","Frog","Butterfly"] else "tr"
+              def fragment(part, seed):
+                  for k in range(5):
+                      torch.manual_seed(seed+k)
+                      prefix = "This is " if lang=="en" else "Şimdi söyleyelim: "
+                      prompt = prefix+part+"." if k%2==0 else part
+                      wav=model.generate(prompt,language_id=lang,audio_prompt_path="/tmp/reference-clean.wav",temperature=[.45,.6,.35,.7,.5][k],cfg_weight=.5,exaggeration=.35).cpu()
+                      torchaudio.save("/tmp/generated.wav",wav,model.sr)
+                      heard,words=recognize("/tmp/generated.wav",lang)
+                      for a in range(len(words)):
+                          for b in range(a+1,len(words)+1):
+                              if norm(" ".join(w.word for w in words[a:b]))!=norm(part): continue
+                              x=max(0,int((words[a].start-.045)*model.sr))
+                              y=min(wav.shape[-1],int((words[b-1].end+.055)*model.sr))
+                              if y<=x: continue
+                              clip=wav[...,x:y].clone()
+                              n=min(clip.shape[-1]//2,int(.015*model.sr))
+                              if n:
+                                  clip[...,:n]*=torch.linspace(0,1,n)
+                                  clip[...,-n:]*=torch.linspace(1,0,n)
+                              return clip
+                      if norm(heard)==norm(part): return wav
+                  return None
+              tokens=phrase.split()
+              plans=[[" ".join(tokens[j:j+2]) for j in range(0,len(tokens),2)],tokens,[phrase]]
+              if len(tokens)>2: plans.insert(1,[" ".join(tokens[:-1]),tokens[-1]])
+              for attempt,parts in enumerate(plans):
+                  clips=[fragment(p,397731+i*1000+attempt*100+j*10) for j,p in enumerate(parts)]
+                  if any(c is None for c in clips):
+                      report.append(dict(expected=phrase,parts=parts,accepted=False,recognized="",reason="fragment recognition failed"))
+                      continue
+                  gap=torch.zeros_like(clips[0][...,:1]).expand(*clips[0].shape[:-1],int(model.sr*.065))
+                  pieces=[]
+                  for c in clips:
+                      if pieces: pieces.append(gap)
+                      pieces.append(c)
+                  wav=torch.cat(pieces,dim=-1)
+                  wav=torch.nn.functional.pad(wav,(0,int(model.sr*.25)))
+                  torchaudio.save("/tmp/candidate.wav",wav,model.sr,encoding="PCM_S",bits_per_sample=16)
+                  actual,_=recognize("/tmp/candidate.wav",lang)
+                  ok=norm(actual)==norm(phrase)
+                  dest=f"output/{'verified' if ok else 'rejected'}/{i+1}-{attempt+1}.wav"
+                  import shutil
+                  shutil.copyfile("/tmp/candidate.wav",dest)
+                  report.append(dict(expected=phrase,parts=parts,recognized=actual,accepted=ok,file=dest))
+                  if ok: break
+              with open("output/report.json","w",encoding="utf8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          with open("output/report.json","w",encoding="utf8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          PY
+      - name: Encrypt output
+        if: always()
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, tarfile, pathlib
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ["VOICE_ENCRYPTION_KEY"].encode()
+          assert len(password)>=32
+          if not pathlib.Path("output/report.json").exists():
+              raise SystemExit("No voice report generated")
+          with tarfile.open("/tmp/voice.tar.gz","w:gz") as t: t.add("output")
+          salt=os.urandom(16)
+          nonce=os.urandom(12)
+          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
+          encrypted=AESGCM(key).encrypt(nonce,pathlib.Path("/tmp/voice.tar.gz").read_bytes(),None)
+          pathlib.Path("voice.enc").write_bytes(b"VOICE1"+salt+nonce+encrypted)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fragment18-voice-${{ matrix.shard }}
+          path: voice.enc
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean private data
+        if: always()
+        run: rm -rf output /tmp/reference.wav /tmp/reference-clean.wav /tmp/generated.wav /tmp/candidate.wav /tmp/voice.tar.gz /tmp/voice-private.log /tmp/missing.json
