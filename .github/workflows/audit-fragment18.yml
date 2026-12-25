@@ -1,0 +1,81 @@
+name: Audit 18 fragment voice recordings
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/audit-fragment18.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51854227027
+          pattern: fragment18-voice-*
+          path: /tmp/encrypted
+      - run: |
+          pip install cryptography
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Verify and clean recordings
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, tarfile, io, json, wave, array, math, subprocess
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
+          files=list(pathlib.Path('/tmp/encrypted').rglob('voice.enc'))
+          assert len(files)==18
+          accepted={}
+          expected=set()
+          for f in files:
+              b=f.read_bytes()
+              assert b[:6]==b'VOICE1'
+              key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(password)
+              plain=AESGCM(key).decrypt(b[22:34],b[34:],None)
+              with tarfile.open(fileobj=io.BytesIO(plain),mode='r:gz') as t:
+                  rows=json.load(t.extractfile('output/report.json'))
+                  for r in rows:
+                      expected.add(r['expected'])
+                      if not r['accepted']: continue
+                      raw=t.extractfile(r['file']).read()
+                      pcm=subprocess.run(['ffmpeg','-v','error','-i','pipe:0','-ac','1','-ar','24000','-c:a','pcm_s16le','-f','s16le','pipe:1'],input=raw,stdout=subprocess.PIPE,check=True).stdout
+                      rate=24000
+                      samples=array.array('h',pcm)
+
+                      if not samples or max(map(abs,samples))<100: continue
+                      n=min(len(samples),int(rate*.08))
+                      for i in range(n): samples[len(samples)-n+i]=int(samples[len(samples)-n+i]*(n-i-1)/n)
+                      samples.extend([0]*int(rate*.2))
+                      buf=io.BytesIO()
+                      with wave.open(buf,'wb') as w:
+                          w.setparams((1,2,rate,0,'NONE','not compressed'))
+                          w.writeframes(samples.tobytes())
+                      accepted[r['expected']]=buf.getvalue()
+          assert len(expected)==18, f'Expected phrase count: {len(expected)}'
+          print(f'Authenticated packages: {len(files)}; attempted: {len(expected)}; ASR accepted and tail faded: {len(accepted)}; missing: {len(expected-accepted.keys())}')
+          import hashlib
+          out=io.BytesIO()
+          with tarfile.open(fileobj=out,mode='w:gz') as t:
+              index={}
+              for phrase,data in accepted.items():
+                  name=hashlib.sha256(phrase.encode()).hexdigest()+'.wav'
+                  index[phrase]=name
+                  info=tarfile.TarInfo(name);info.size=len(data);t.addfile(info,io.BytesIO(data))
+              data=json.dumps({'index':index,'missing':sorted(expected-accepted.keys())},ensure_ascii=False).encode()
+              info=tarfile.TarInfo('report.json');info.size=len(data);t.addfile(info,io.BytesIO(data))
+          salt=os.urandom(16);nonce=os.urandom(12)
+          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
+          pathlib.Path('audited.enc').write_bytes(b'VOICE1'+salt+nonce+AESGCM(key).encrypt(nonce,out.getvalue(),None))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audited-fragment18-voice
+          path: audited.enc
+          if-no-files-found: error
+          retention-days: 7
