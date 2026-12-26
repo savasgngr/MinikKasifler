@@ -1,0 +1,150 @@
+name: Merge 421 verified recordings
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/merge-narration.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50899710566
+          name: audited-encrypted-voice
+          path: /tmp/packs/50899710566
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50971486640
+          name: audited-retry-voice
+          path: /tmp/packs/50971486640
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51086203333
+          name: audited-final46-voice
+          path: /tmp/packs/51086203333
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51164215566
+          name: audited-individual44-voice
+          path: /tmp/packs/51164215566
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51846615225
+          name: audited-individual24-voice
+          path: /tmp/packs/51846615225
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51853828555
+          name: audited-individual20-voice
+          path: /tmp/packs/51853828555
+      - run: pip install cryptography
+      - name: Consolidate encrypted public audit packages
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, io, tarfile, json, hashlib
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
+          def key(s): return Scrypt(salt=s,length=32,n=32768,r=8,p=1).derive(password)
+          voices={}
+          files=list(pathlib.Path('/tmp/packs').rglob('audited.enc'))
+          assert len(files)==6
+          for f in files:
+              b=f.read_bytes()
+              assert b[:6]==b'VOICE1'
+              with tarfile.open(fileobj=io.BytesIO(AESGCM(key(b[6:22])).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+                  report=json.load(t.extractfile('report.json'))
+                  for phrase,name in report['index'].items():
+                      assert phrase not in voices
+                      voices[phrase]=t.extractfile(name).read()
+          assert len(voices)==85, len(voices)
+          out=io.BytesIO()
+          with tarfile.open(fileobj=out,mode='w:gz') as t:
+              index={}
+              for phrase,data in voices.items():
+                  name=hashlib.sha256(phrase.encode()).hexdigest()+'.wav'
+                  index[phrase]=name
+                  info=tarfile.TarInfo(name);info.size=len(data);t.addfile(info,io.BytesIO(data))
+              data=json.dumps({'index':index},ensure_ascii=False).encode()
+              info=tarfile.TarInfo('report.json');info.size=len(data);t.addfile(info,io.BytesIO(data))
+          salt=os.urandom(16);nonce=os.urandom(12)
+          pathlib.Path('preserved85.enc').write_bytes(b'VOICE1'+salt+nonce+AESGCM(key(salt)).encrypt(nonce,out.getvalue(),None))
+          print('Preserved unique verified recordings:',len(voices))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preserved85-encrypted
+          path: preserved85.enc
+          retention-days: 90
+          if-no-files-found: error
+      - name: Merge private repaired recordings
+        env:
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, io, tarfile, json, hashlib, zipfile, urllib.request, subprocess, wave, array
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
+          def key(s): return Scrypt(salt=s,length=32,n=32768,r=8,p=1).derive(password)
+          def fetch(url):
+              req=urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['VOICE_REPO_TOKEN'],'Accept':'application/vnd.github+json'})
+              with urllib.request.urlopen(req,timeout=120) as r: return r.read()
+          api='https://api.github.com/repos/savasgngr/-MinikKasifler-Voice/actions/runs/50734696977/artifacts'
+          artifacts=json.loads(fetch(api))['artifacts']
+          assert len(artifacts)==10 and all(not a['expired'] for a in artifacts)
+          voices={}; expected=set()
+          for a in artifacts:
+              with zipfile.ZipFile(io.BytesIO(fetch(a['archive_download_url']))) as z:
+                  for report in [n for n in z.namelist() if n.endswith('report.json')]:
+                      for row in json.loads(z.read(report)):
+                          phrase=row['expected'];expected.add(phrase)
+                          if not row['accepted']: continue
+                          path=str(pathlib.PurePosixPath(report).parent / pathlib.PurePosixPath(row['file']).relative_to('output'))
+                          raw=z.read(path)
+                          pcm=subprocess.run(['ffmpeg','-v','error','-i','pipe:0','-ac','1','-ar','24000','-f','s16le','pipe:1'],input=raw,stdout=subprocess.PIPE,check=True).stdout
+                          samples=array.array('h',pcm);assert samples and max(map(abs,samples))>=100
+                          n=min(len(samples),1920)
+                          for i in range(n): samples[len(samples)-n+i]=int(samples[len(samples)-n+i]*(n-i-1)/n)
+                          samples.extend([0]*4800)
+                          buf=io.BytesIO()
+                          with wave.open(buf,'wb') as w: w.setparams((1,2,24000,0,'NONE','not compressed'));w.writeframes(samples.tobytes())
+                          assert phrase not in voices
+                          voices[phrase]=buf.getvalue()
+          assert len(voices)==336 and len(expected)==439,(len(voices),len(expected))
+          b=pathlib.Path('preserved85.enc').read_bytes()
+          with tarfile.open(fileobj=io.BytesIO(AESGCM(key(b[6:22])).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+              for phrase,name in json.load(t.extractfile('report.json'))['index'].items():
+                  assert phrase not in voices and phrase in expected
+                  voices[phrase]=t.extractfile(name).read()
+          assert len(voices)==421
+          out=io.BytesIO()
+          with tarfile.open(fileobj=out,mode='w:gz') as t:
+              index={}
+              for phrase,data in voices.items():
+                  name=hashlib.sha256(phrase.encode()).hexdigest()+'.wav';index[phrase]=name
+                  info=tarfile.TarInfo(name);info.size=len(data);t.addfile(info,io.BytesIO(data))
+              data=json.dumps({'index':index,'missing':sorted(expected-voices.keys())},ensure_ascii=False).encode()
+              info=tarfile.TarInfo('report.json');info.size=len(data);t.addfile(info,io.BytesIO(data))
+          salt=os.urandom(16);nonce=os.urandom(12)
+          pathlib.Path('preserved421.enc').write_bytes(b'VOICE1'+salt+nonce+AESGCM(key(salt)).encrypt(nonce,out.getvalue(),None))
+          print('Verified unique recordings:',len(voices),'Missing:',len(expected-voices.keys()))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preserved421-encrypted
+          path: preserved421.enc
+          retention-days: 90
+          if-no-files-found: error
