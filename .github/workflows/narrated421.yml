@@ -1,0 +1,181 @@
+name: Encrypted narrated APK
+on:
+  push:
+    paths: ['.github/workflows/narrated421.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Bundle animal recordings
+        run: |
+          mkdir -p app/src/main/assets
+          python3 - <<'PY'
+          import subprocess, hashlib
+          base='https://raw.githubusercontent.com/elinsoft-ltd/ReadTheStupidText/main/src/Dino/DinoReader.App/Resources/Raw/animal-sounds/'
+          hashes=set()
+          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck','horse':'horse','goat':'goat','rooster':'rooster','owl':'owl','frog':'frog'}.items():
+              raw='/tmp/'+key+'.m4a'
+              out='app/src/main/assets/'+key+'.ogg'
+              if subprocess.run(['curl','-fL','--retry','3','-o',raw,base+source+'.m4a']).returncode: continue
+              subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-af','highpass=f=60,loudnorm=I=-19:TP=-2:LRA=7','-ac','1','-ar','44100','-c:a','libvorbis',out],check=True)
+              digest=hashlib.sha256(open(out,'rb').read()).hexdigest()
+              assert digest not in hashes
+              hashes.add(digest)
+          import json, os, urllib.parse
+          credits=[]
+          sources={'turkey':'Turkey Gobble-SoundBible.com-1935194723.mp3','goose':'Canadian Geese Honk-SoundBible.com-611844731.mp3','zebra':'Zebra Call-SoundBible.com-1950273764.mp3','parrot':'parrot_talking-Marta_Lorena-1628309170.mp3','rooster':'Rooster Crow-SoundBible.com-1802551702.mp3','owl':'Owl Hooting-SoundBible.com-1155496330.mp3','frog':'Frogs-Lisa_Redfern-1150052170.mp3'}
+          for key,filename in sources.items():
+              out='app/src/main/assets/'+key+'.ogg'
+              if os.path.isfile(out) and os.path.getsize(out)>0: continue
+              url='https://soundbible.com/mp3/'+urllib.parse.quote(filename)
+              raw='/tmp/'+key+'.mp3'
+              if subprocess.run(['curl','-fL','--retry','2','--max-time','40','-o',raw,url]).returncode: continue
+              if subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-t','5','-af','loudnorm=I=-19:TP=-2:LRA=7','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode:
+                  if os.path.exists(out): os.remove(out)
+                  continue
+              credits.append({'animal':key,'source':url,'credit':filename})
+          # Wikimedia Commons: accept only reusable recordings with explicit license metadata.
+          import urllib.request, re
+          queries={'donkey':'donkey braying','wolf':'wolf howling','tiger':'tiger roar','seal':'seal vocalization','eagle':'eagle call','penguin':'penguin call','camel':'camel vocalization','fox':'fox bark','lion':'lion roar','bear':'bear growl','elephant':'elephant trumpet','monkey':'monkey call','dolphin':'dolphin whistle'}
+          for key,query in queries.items():
+              out='app/src/main/assets/'+key+'.ogg'
+              if os.path.isfile(out) and os.path.getsize(out)>0: continue
+              try:
+                  params={'action':'query','generator':'search','gsrsearch':query+' filetype:audio','gsrnamespace':6,'gsrlimit':8,'prop':'imageinfo','iiprop':'url|extmetadata','format':'json'}
+                  req=urllib.request.Request('https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode(params),headers={'User-Agent':'MinikKasifler/1.0 educational audio collection (https://github.com/savasgngr/MinikKasifler)'})
+                  data=json.load(urllib.request.urlopen(req,timeout=25))
+                  for page in data.get('query',{}).get('pages',{}).values():
+                      info=page['imageinfo'][0]
+                      meta=info.get('extmetadata',{})
+                      license=meta.get('LicenseShortName',{}).get('value','')
+                      if not license.startswith(('CC BY','CC0','Public domain')): continue
+                      if 'NC' in license or 'ND' in license: continue
+                      if key not in page['title'].lower(): continue
+                      raw='/tmp/'+key+'.audio'
+                      if subprocess.run(['curl','-fL','--max-time','35','-o',raw,info['url']]).returncode: continue
+                      if subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-t','5','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode:
+                          if os.path.exists(out): os.remove(out)
+                          continue
+                      credits.append({'animal':key,'title':page['title'],'source':info.get('descriptionurl',info['url']),'license':license,'author':meta.get('Artist',{}).get('value','')})
+                      break
+              except Exception as exc: print(key,exc,flush=True)
+          import pathlib
+          if subprocess.run(['git','clone','--depth','1','https://github.com/abbas-research/EchoZoo.git','/tmp/echozoo']).returncode==0:
+              for p in pathlib.Path('/tmp/echozoo').rglob('*'):
+                  if p.suffix.lower() not in ('.mp3','.wav','.ogg','.m4a'): continue
+                  key=p.stem.lower().replace('-sound','').replace('_sound','')
+                  if key=='hen': key='chicken'
+                  if key not in 'bear camel cat cow dog duck elephant frog goat chicken horse lion monkey owl rooster tiger wolf'.split(): continue
+                  out='app/src/main/assets/'+key+'.ogg'
+                  if os.path.isfile(out) and os.path.getsize(out)>0: continue
+                  if subprocess.run(['ffmpeg','-v','error','-y','-i',str(p),'-t','5','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode==0:
+                      credits.append({'animal':key,'source':'https://github.com/abbas-research/EchoZoo','file':str(p.relative_to('/tmp/echozoo')),'license':'CC0 (repository README)'})
+                  elif os.path.exists(out): os.remove(out)
+          old='dog cat cow sheep chicken duck horse goat lion bear elephant monkey dolphin'.split()
+          new='rooster owl frog turkey goose zebra parrot donkey wolf tiger seal eagle penguin camel fox'.split()
+          def verified(keys):
+              return [k for k in keys if os.path.isfile('app/src/main/assets/'+k+'.ogg') and os.path.getsize('app/src/main/assets/'+k+'.ogg')>0 and subprocess.run(['ffprobe','-v','error','app/src/main/assets/'+k+'.ogg']).returncode==0]
+          first,second=verified(old),verified(new)
+          print('Level 3:',first,'Level 8:',second,flush=True)
+          assert len(first)>=10 and len(second)>=10, 'Each sound level requires ten distinct animals'
+          with open('app/src/main/assets/animal-audio-credits.json','w') as f: json.dump(credits,f,indent=2)
+          PY
+      - name: Verify animal PNG assets
+        run: |
+          for animal in elephant lion cow cat dog horse sheep goat chicken duck monkey giraffe rabbit bear dolphin fish; do
+            test -s "app/src/main/assets/cartoon_${animal}.png" || exit 1
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51996760610
+          name: preserved421-encrypted
+          path: /tmp/narration
+      - run: pip install cryptography
+      - name: Integrate narration and safe alternatives
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import pathlib,json,subprocess,unicodedata,re,hashlib,os,io,tarfile
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          b=pathlib.Path('/tmp/narration/preserved421.enc').read_bytes()
+          key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(os.environ['VOICE_ENCRYPTION_KEY'].encode())
+          root=pathlib.Path('app/src/main/assets/narration');root.mkdir(exist_ok=True)
+          def norm(s): return re.sub(r'[^\w]+',' ',unicodedata.normalize('NFC',s).replace('İ','i').lower()).strip()
+          index={}
+          with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+              report=json.load(t.extractfile('report.json'))
+              for phrase,name in report['index'].items():
+                  k=norm(phrase);assert k not in index
+                  out=hashlib.sha256(k.encode()).hexdigest()+'.ogg'
+                  subprocess.run(['ffmpeg','-v','error','-y','-i','pipe:0','-af','loudnorm=I=-19:TP=-2:LRA=7','-c:a','libvorbis',str(root/out)],input=t.extractfile(name).read(),check=True)
+                  index[k]=out
+          assert len(index)==421
+          def group(k):
+              k=re.sub(r'^elif ','',k)
+              m=re.fullmatch(r'(?:şimdi |haydi )?(.+?) (?:bulabilir misin|göster|bulalım)',k)
+              if m:return ('question',m[1])
+              m=re.fullmatch(r'(?:aferin|harikasın elif) (.+)',k)
+              if m:return ('praise',m[1])
+              return ('exact',k)
+          originals=dict(index)
+          for phrase in report['missing']:
+              k=norm(phrase)
+              options=[x for x in originals if group(x)==group(k)]
+              if k in ('aferin','harikasın elif'): options=[x for x in originals if x in ('aferin','harikasın elif')]
+              if options:index[k]=originals[sorted(options)[0]]
+              else: print('No safe equivalent:',phrase)
+          print('Unique audio:',len(originals),'Mapped phrases:',len(index),'Unmapped:',439-len(index))
+          assert len(index)==439,'Some phrases lack safe alternatives; do not publish incomplete APK'
+          (root/'index.json').write_text(json.dumps(index,ensure_ascii=False))
+          p=next(pathlib.Path('app/src/main/java').rglob('MainActivity.java'))
+          s=p.read_text()
+          helper="""MediaPlayer narrationPlayer; org.json.JSONObject narrationIndex;
+          void stopNarration(){if(narrationPlayer!=null){narrationPlayer.release();narrationPlayer=null;}}
+          String narrationKey(String s){return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFC).replace("İ","i").toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\\\p{L}\\\\p{N}_]+"," ").trim();}
+          boolean narrate(String s,Runnable done){try{if(narrationIndex==null){try(java.io.InputStream in=getAssets().open("narration/index.json")){java.io.ByteArrayOutputStream b=new java.io.ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)b.write(buf,0,n);narrationIndex=new org.json.JSONObject(b.toString("UTF-8"));}}String file=narrationIndex.optString(narrationKey(s),"");if(file.isEmpty())return false;stopNarration();if(ready)tts.stop();try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("narration/"+file)){MediaPlayer player=new MediaPlayer();narrationPlayer=player;player.setDataSource(fd.getFileDescriptor(),fd.getStartOffset(),fd.getLength());player.prepare();float vol=getPreferences(0).getInt("speechVol",100)/100f;player.setVolume(vol,vol);player.setOnCompletionListener(x->{if(narrationPlayer==x){stopNarration();if(done!=null)done.run();}});duck();player.start();return true;}}catch(Exception ex){stopNarration();return false;}}
+          """
+          s=s.replace('Bundle speechParams()',helper+'Bundle speechParams()',1)
+          s=s.replace('void say(String s,Locale l){if(ready)', 'void say(String s,Locale l){if(cat==0&&narrate(s,null))return;if(ready)',1)
+          s=s.replace('void screen(){','void screen(){stopNarration();',1).replace('void animalSound(String[] a){','void animalSound(String[] a){stopNarration();',1).replace('void reward(String[] a){','void reward(String[] a){stopNarration();',1)
+          s=s.replace('h.postDelayed(advance,ready?22000:delay(6500));','h.postDelayed(advance,ready?22000:delay(6500));if(cat==0){String praise=(q%3==0&&!childName().isEmpty()?"Harikasın "+childName()+"! ":"Aferin! ")+a[1];if(narrate(praise,()->h.postDelayed(()->{if(epoch!=e)return;if(!narrate(a[2],()->{h.removeCallbacks(advance);h.postDelayed(advance,delay(5000));})){say(a[2],Locale.US);h.removeCallbacks(advance);h.postDelayed(advance,delay(6500));}},delay(2000))))return;}',1)
+          s=s.replace('protected void onDestroy(){','protected void onDestroy(){stopNarration();',1)
+          p.write_text(s)
+          
+          PY
+      - name: Build APK with cached dependencies and bounded retry
+        timeout-minutes: 20
+        run: |
+          if gradle assembleDebug --offline; then exit 0; fi
+          for attempt in 1 2 3; do
+            if gradle assembleDebug --max-workers=2; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 45)); fi
+          done
+          exit 1
+      - name: Encrypt APK before upload
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          command -v 7z || (sudo apt-get update && sudo apt-get install -y p7zip-full)
+          7z a -t7z -mhe=on -p"$VOICE_ENCRYPTION_KEY" MinikKasifler.7z app/build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MinikKasifler-encrypted
+          path: MinikKasifler.7z
+          if-no-files-found: error
