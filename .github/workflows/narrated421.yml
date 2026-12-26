@@ -146,6 +146,15 @@ jobs:
           (root/'index.json').write_text(json.dumps(index,ensure_ascii=False))
           p=next(pathlib.Path('app/src/main/java').rglob('MainActivity.java'))
           s=p.read_text()
+          start=s.index('void levelMenu(){')
+          end=s.index('void save(){',start)
+          s=s[:start]+'''void levelMenu(){playing=false;screen();locked=true;int saved=getPreferences(0).getInt("l"+cat,0);int round=getPreferences(0).getInt("q"+cat,0);
+          stage.removeAllViews();if(root.getParent()!=null)((android.view.ViewGroup)root.getParent()).removeView(root);stage.addView(root,new FrameLayout.LayoutParams(-1,-1));root.setPadding(dp(12),dp(4),dp(12),dp(4));
+          tile(root,"‹ Ana sayfa",14,colors[1],32,()->home());label(data[cat][0],22);
+          tile(root,saved>=10?"Baştan oyna":"Devam et • Seviye "+(saved+1),18,colors[2],40,()->{level=saved>=10?0:saved;q=saved>=10?0:round;game();});
+          for(int j=0;j<2;j++){LinearLayout r=row();LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,0,1);r.setLayoutParams(rp);for(int i=j*5;i<j*5+5;i++){final int k=i;tile(r,"Seviye "+(i+1)+(i<saved?" ✓":""),16,i<saved?colors[2]:colors[i%6],40,()->{level=k;q=0;game();});android.view.View v=r.getChildAt(r.getChildCount()-1);LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)v.getLayoutParams();lp.height=-1;v.setLayoutParams(lp);}}
+          }
+          '''+s[end:]
           old='ArrayList<String> animalPool(){ArrayList<String> p=new ArrayList<>();if(level>=5)p.addAll(Arrays.asList(newAnimals));else{p.addAll(Arrays.asList(data[0]).subList(1,data[0].length));p.addAll(Arrays.asList(extra[0]));}return p;}'
           assert s.count(old)==1
           s=s.replace(old,old.replace('return p;','p.removeIf(x->x.startsWith("@jellyfish|"));return p;'))
@@ -171,14 +180,13 @@ jobs:
             if [ "$attempt" -lt 3 ]; then sleep $((attempt * 45)); fi
           done
           exit 1
-      - name: Encrypt APK before upload
-        env:
-          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+      - name: Verify APK
         run: |
-          command -v 7z || (sudo apt-get update && sudo apt-get install -y p7zip-full)
-          7z a -t7z -mhe=on -p"$VOICE_ENCRYPTION_KEY" MinikKasifler.7z app/build/outputs/apk/debug/*.apk
+          cp app/build/outputs/apk/debug/app-debug.apk MinikKasifler.apk
+          unzip -tq MinikKasifler.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: MinikKasifler-encrypted
-          path: MinikKasifler.7z
+          name: MinikKasifler-APK
+          path: MinikKasifler.apk
+          retention-days: 1
           if-no-files-found: error
