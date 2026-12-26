@@ -1,0 +1,38 @@
+name: Repackage narrated APK as encrypted ZIP
+on:
+  push:
+    paths: ['.github/workflows/narrated-zip.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51997459647
+          name: MinikKasifler-encrypted
+          path: /tmp/package
+      - name: Repackage without rebuilding
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          command -v 7z || (sudo apt-get update && sudo apt-get install -y p7zip-full)
+          mkdir -p /tmp/apk
+          7z x -p"$VOICE_ENCRYPTION_KEY" -o/tmp/apk /tmp/package/MinikKasifler.7z
+          mapfile -t files < <(find /tmp/apk -type f -name '*.apk')
+          test "${#files[@]}" = 1
+          cp "${files[0]}" /tmp/apk/MinikKasifler.apk
+          cd /tmp/apk
+          7z a -tzip -mem=AES256 -p"$VOICE_ENCRYPTION_KEY" "$GITHUB_WORKSPACE/MinikKasifler.zip" MinikKasifler.apk
+          7z t -p"$VOICE_ENCRYPTION_KEY" "$GITHUB_WORKSPACE/MinikKasifler.zip"
+          rm -rf /tmp/apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MinikKasifler-ZIP
+          path: MinikKasifler.zip
+          retention-days: 90
+          if-no-files-found: error
