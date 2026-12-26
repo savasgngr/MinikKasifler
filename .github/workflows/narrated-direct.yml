@@ -1,0 +1,36 @@
+name: Export narrated APK without password
+on:
+  push:
+    paths: ['.github/workflows/narrated-direct.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51997459647
+          name: MinikKasifler-encrypted
+          path: /tmp/package
+      - name: Extract existing APK
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          command -v 7z || (sudo apt-get update && sudo apt-get install -y p7zip-full)
+          mkdir -p /tmp/apk
+          7z x -p"$VOICE_ENCRYPTION_KEY" -o/tmp/apk /tmp/package/MinikKasifler.7z
+          mapfile -t files < <(find /tmp/apk -type f -name '*.apk')
+          test "${#files[@]}" = 1
+          cp "${files[0]}" MinikKasifler.apk
+          unzip -tq MinikKasifler.apk
+          rm -rf /tmp/apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MinikKasifler-APK
+          path: MinikKasifler.apk
+          retention-days: 1
+          if-no-files-found: error
