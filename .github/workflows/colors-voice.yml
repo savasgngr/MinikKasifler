@@ -1,0 +1,129 @@
+name: Colors 140 reference recordings
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/colors-voice.yml'
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate secrets before expensive generation
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          if [ "${#VOICE_ENCRYPTION_KEY}" -lt 32 ]; then
+            echo 'Encryption secret must contain at least 32 characters.'
+            exit 1
+          fi
+          test -n "$VOICE_REPO_TOKEN"
+  voice:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    env:
+      SHARD: ${{ matrix.shard }}
+      HF_HUB_DISABLE_XET: '1'
+      PIP_NO_CACHE_DIR: '1'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libsndfile1
+          pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install chatterbox-tts faster-whisper cryptography
+      - name: Fetch private reference
+        env:
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          test -n "$VOICE_REPO_TOKEN"
+          curl --fail --silent --show-error -H "Authorization: Bearer $VOICE_REPO_TOKEN" -H "Accept: application/vnd.github.raw+json" https://api.github.com/repos/savasgngr/-MinikKasifler-Voice/contents/reference.wav -o /tmp/reference.wav
+          ffmpeg -loglevel error -y -i /tmp/reference.wav -ac 1 -ar 24000 -af "highpass=f=75,lowpass=f=9500,afftdn=nr=10:nf=-40" /tmp/reference-clean.wav
+          rm /tmp/reference.wav
+      - name: Generate privately
+        run: |
+          mkdir -p output
+          python - <<'PY' >/tmp/voice-private.log 2>&1
+          import subprocess, re, json, os, unicodedata
+          import torch
+          import torchaudio
+          from faster_whisper import WhisperModel
+          from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+          torch.set_num_threads(2)
+          asr = WhisperModel("base", device="cpu", compute_type="int8")
+          def norm(s):
+              return re.sub(r"[^\w]+", " ", unicodedata.normalize("NFC",s).lower().replace("i\u0307","i")).strip()
+          def recognize(path, lang="tr"):
+              segs, _ = asr.transcribe(path, language=lang, beam_size=3, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
+              segs = list(segs)
+              return " ".join(s.text for s in segs).strip(), [w for s in segs for w in (s.words or [])]
+          model = ChatterboxMultilingualTTS.from_pretrained(device="cpu")
+          os.makedirs("output/verified",exist_ok=True)
+          os.makedirs("output/rejected",exist_ok=True)
+          report=[]
+          phrases = ["Kırmızıyı bulabilir misin?","Şimdi kırmızıyı göster.","Haydi kırmızıyı bulalım!","Elif, kırmızıyı bulabilir misin?","Elif, şimdi kırmızıyı göster.","Elif, haydi kırmızıyı bulalım!","Kırmızı balonu bul.","Elif, kırmızı balonu patlat.","Kırmızı renkli olanı göster.","Kırmızı olanları eşleştir.","Aferin! Kırmızı","Harikasın Elif! Kırmızı","Red","Maviyi bulabilir misin?","Şimdi maviyi göster.","Haydi maviyi bulalım!","Elif, maviyi bulabilir misin?","Elif, şimdi maviyi göster.","Elif, haydi maviyi bulalım!","Mavi balonu bul.","Elif, mavi balonu patlat.","Mavi renkli olanı göster.","Mavi olanları eşleştir.","Aferin! Mavi","Harikasın Elif! Mavi","Blue","Sarıyı bulabilir misin?","Şimdi sarıyı göster.","Haydi sarıyı bulalım!","Elif, sarıyı bulabilir misin?","Elif, şimdi sarıyı göster.","Elif, haydi sarıyı bulalım!","Sarı balonu bul.","Elif, sarı balonu patlat.","Sarı renkli olanı göster.","Sarı olanları eşleştir.","Aferin! Sarı","Harikasın Elif! Sarı","Yellow","Yeşili bulabilir misin?","Şimdi yeşili göster.","Haydi yeşili bulalım!","Elif, yeşili bulabilir misin?","Elif, şimdi yeşili göster.","Elif, haydi yeşili bulalım!","Yeşil balonu bul.","Elif, yeşil balonu patlat.","Yeşil renkli olanı göster.","Yeşil olanları eşleştir.","Aferin! Yeşil","Harikasın Elif! Yeşil","Green","Turuncuyu bulabilir misin?","Şimdi turuncuyu göster.","Haydi turuncuyu bulalım!","Elif, turuncuyu bulabilir misin?","Elif, şimdi turuncuyu göster.","Elif, haydi turuncuyu bulalım!","Turuncu balonu bul.","Elif, turuncu balonu patlat.","Turuncu renkli olanı göster.","Turuncu olanları eşleştir.","Aferin! Turuncu","Harikasın Elif! Turuncu","Orange","Moru bulabilir misin?","Şimdi moru göster.","Haydi moru bulalım!","Elif, moru bulabilir misin?","Elif, şimdi moru göster.","Elif, haydi moru bulalım!","Mor balonu bul.","Elif, mor balonu patlat.","Mor renkli olanı göster.","Mor olanları eşleştir.","Aferin! Mor","Harikasın Elif! Mor","Purple","Beyazı bulabilir misin?","Şimdi beyazı göster.","Haydi beyazı bulalım!","Elif, beyazı bulabilir misin?","Elif, şimdi beyazı göster.","Elif, haydi beyazı bulalım!","Beyaz balonu bul.","Elif, beyaz balonu patlat.","Beyaz renkli olanı göster.","Beyaz olanları eşleştir.","Aferin! Beyaz","Harikasın Elif! Beyaz","White","Siyahı bulabilir misin?","Şimdi siyahı göster.","Haydi siyahı bulalım!","Elif, siyahı bulabilir misin?","Elif, şimdi siyahı göster.","Elif, haydi siyahı bulalım!","Siyah balonu bul.","Elif, siyah balonu patlat.","Siyah renkli olanı göster.","Siyah olanları eşleştir.","Aferin! Siyah","Harikasın Elif! Siyah","Black","Kahverengiyi bulabilir misin?","Şimdi kahverengiyi göster.","Haydi kahverengiyi bulalım!","Elif, kahverengiyi bulabilir misin?","Elif, şimdi kahverengiyi göster.","Elif, haydi kahverengiyi bulalım!","Kahverengi balonu bul.","Elif, kahverengi balonu patlat.","Kahverengi renkli olanı göster.","Kahverengi olanları eşleştir.","Aferin! Kahverengi","Harikasın Elif! Kahverengi","Brown","Pembeyi bulabilir misin?","Şimdi pembeyi göster.","Haydi pembeyi bulalım!","Elif, pembeyi bulabilir misin?","Elif, şimdi pembeyi göster.","Elif, haydi pembeyi bulalım!","Pembe balonu bul.","Elif, pembe balonu patlat.","Pembe renkli olanı göster.","Pembe olanları eşleştir.","Aferin! Pembe","Harikasın Elif! Pembe","Pink","Hangi renk?","Aynı renkleri bul.","Balonu patlat.","Doğru renkli sepeti bul.","Nesneleri renklerine ayır.","Renkleri eşleştir.","Bu hangi renk?","Haydi renkleri öğrenelim!","Aynı renkte olanı göster.","Bir renk seç."]
+          for i, phrase in enumerate(phrases):
+              if i % 10 != int(os.environ['SHARD']): continue
+              print(f"Generating item {i+1}/{len(phrases)}",flush=True)
+              lang = "en" if phrase in ["Red","Blue","Yellow","Green","Orange","Purple","White","Black","Brown","Pink"] else "tr"
+              for attempt, temp in enumerate([0.55,0.45,0.35,0.65,0.5,0.4]):
+                  torch.manual_seed(2026+i+attempt*100)
+                  wav = model.generate(phrase, language_id=lang, audio_prompt_path="/tmp/reference-clean.wav", temperature=temp, cfg_weight=[0.3,0.5,0.4,0.5,0.6,0.45][attempt], exaggeration=0.55)
+                  torchaudio.save("/tmp/generated.wav", wav.cpu(), model.sr)
+                  heard, words = recognize("/tmp/generated.wav",lang)
+                  expected=norm(phrase).split()
+                  prefix=norm(" ".join(w.word for w in words[:len(expected)]))
+                  end=wav.shape[-1]/model.sr
+                  subprocess.run(["ffmpeg","-loglevel","error","-y","-i","/tmp/generated.wav","-af","highpass=f=60,alimiter=limit=0.85,apad=pad_dur=0.35","/tmp/candidate.wav"],check=True)
+                  actual,_=recognize("/tmp/candidate.wav",lang)
+                  ok=norm(actual)==norm(phrase)
+                  dest=f"output/{'verified' if ok else 'rejected'}/{i+1}-{attempt+1}.wav"
+                  import shutil
+                  shutil.copyfile("/tmp/candidate.wav",dest)
+                  report.append(dict(expected=phrase,raw=heard,recognized=actual,accepted=ok,seconds=end,file=dest))
+                  if ok: break
+              with open("output/report.json","w",encoding="utf8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          with open("output/report.json","w",encoding="utf8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          PY
+      - name: Encrypt output
+        if: always()
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, tarfile, pathlib
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ["VOICE_ENCRYPTION_KEY"].encode()
+          assert len(password)>=32
+          if not pathlib.Path("output/report.json").exists():
+              raise SystemExit("No voice report generated")
+          with tarfile.open("/tmp/voice.tar.gz","w:gz") as t: t.add("output")
+          salt=os.urandom(16)
+          nonce=os.urandom(12)
+          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
+          encrypted=AESGCM(key).encrypt(nonce,pathlib.Path("/tmp/voice.tar.gz").read_bytes(),None)
+          pathlib.Path("voice.enc").write_bytes(b"VOICE1"+salt+nonce+encrypted)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: colors-voice-${{ matrix.shard }}
+          path: voice.enc
+          if-no-files-found: error
+          retention-days: 30
+      - name: Clean private data
+        if: always()
+        run: rm -rf output /tmp/reference.wav /tmp/reference-clean.wav /tmp/generated.wav /tmp/candidate.wav /tmp/voice.tar.gz /tmp/voice-private.log
