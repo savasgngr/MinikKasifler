@@ -1,0 +1,96 @@
+name: Preserve verified narration
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/preserve-narration.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50899710566
+          name: audited-encrypted-voice
+          path: /tmp/packs/50899710566
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50971486640
+          name: audited-retry-voice
+          path: /tmp/packs/50971486640
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51086203333
+          name: audited-final46-voice
+          path: /tmp/packs/51086203333
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51164215566
+          name: audited-individual44-voice
+          path: /tmp/packs/51164215566
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51846615225
+          name: audited-individual24-voice
+          path: /tmp/packs/51846615225
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51853828555
+          name: audited-individual20-voice
+          path: /tmp/packs/51853828555
+      - run: pip install cryptography
+      - name: Consolidate encrypted public audit packages
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, io, tarfile, json, hashlib
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
+          def key(s): return Scrypt(salt=s,length=32,n=32768,r=8,p=1).derive(password)
+          voices={}
+          files=list(pathlib.Path('/tmp/packs').rglob('audited.enc'))
+          assert len(files)==6
+          for f in files:
+              b=f.read_bytes()
+              assert b[:6]==b'VOICE1'
+              with tarfile.open(fileobj=io.BytesIO(AESGCM(key(b[6:22])).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+                  report=json.load(t.extractfile('report.json'))
+                  for phrase,name in report['index'].items():
+                      assert phrase not in voices
+                      voices[phrase]=t.extractfile(name).read()
+          assert len(voices)==85, len(voices)
+          out=io.BytesIO()
+          with tarfile.open(fileobj=out,mode='w:gz') as t:
+              index={}
+              for phrase,data in voices.items():
+                  name=hashlib.sha256(phrase.encode()).hexdigest()+'.wav'
+                  index[phrase]=name
+                  info=tarfile.TarInfo(name);info.size=len(data);t.addfile(info,io.BytesIO(data))
+              data=json.dumps({'index':index},ensure_ascii=False).encode()
+              info=tarfile.TarInfo('report.json');info.size=len(data);t.addfile(info,io.BytesIO(data))
+          salt=os.urandom(16);nonce=os.urandom(12)
+          pathlib.Path('preserved85.enc').write_bytes(b'VOICE1'+salt+nonce+AESGCM(key(salt)).encrypt(nonce,out.getvalue(),None))
+          print('Preserved unique verified recordings:',len(voices))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preserved85-encrypted
+          path: preserved85.enc
+          retention-days: 90
+          if-no-files-found: error
+      - name: Check access to private repaired recordings
+        env:
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          curl --fail --silent --show-error -H "Authorization: Bearer $VOICE_REPO_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/savasgngr/-MinikKasifler-Voice/actions/runs/50734696977/artifacts" -o /tmp/private-artifacts.json
+          python -c "import json; a=json.load(open('/tmp/private-artifacts.json'))['artifacts']; print('Private packages available:',sum(not x['expired'] for x in a)); assert len(a)==10 and all(not x['expired'] for x in a)"
