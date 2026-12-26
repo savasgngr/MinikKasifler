@@ -146,7 +146,9 @@ jobs:
           (root/'index.json').write_text(json.dumps(index,ensure_ascii=False))
           p=next(pathlib.Path('app/src/main/java').rglob('MainActivity.java'))
           s=p.read_text()
-          old='return p;}\nString[] pick()'
+          old='ArrayList<String> animalPool(){ArrayList<String> p=new ArrayList<>();if(level>=5)p.addAll(Arrays.asList(newAnimals));else{p.addAll(Arrays.asList(data[0]).subList(1,data[0].length));p.addAll(Arrays.asList(extra[0]));}return p;}'
+          assert s.count(old)==1
+          s=s.replace(old,old.replace('return p;','p.removeIf(x->x.startsWith("@jellyfish|"));return p;'))
           helper="""MediaPlayer narrationPlayer; org.json.JSONObject narrationIndex;
           void stopNarration(){if(narrationPlayer!=null){narrationPlayer.release();narrationPlayer=null;}}
           String narrationKey(String s){return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFC).replace("İ","i").toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\\\p{L}\\\\p{N}_]+"," ").trim();}
