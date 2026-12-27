@@ -1,0 +1,94 @@
+name: Audit merged color recordings
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/audit-colors-retry27.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52082337826
+          pattern: colors-retry27-*
+          path: /tmp/encrypted
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52082033275
+          name: audited-colors-voice
+          path: /tmp/previous
+      - run: pip install cryptography
+      - name: Verify and clean recordings
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, tarfile, io, json, wave, array, math
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
+          files=list(pathlib.Path('/tmp/encrypted').rglob('voice.enc'))
+          assert len(files)==10
+          accepted={}
+          expected=set(["Kırmızıyı bulabilir misin?","Şimdi kırmızıyı göster.","Haydi kırmızıyı bulalım!","Elif, kırmızıyı bulabilir misin?","Elif, şimdi kırmızıyı göster.","Elif, haydi kırmızıyı bulalım!","Kırmızı balonu bul.","Elif, kırmızı balonu patlat.","Kırmızı renkli olanı göster.","Kırmızı olanları eşleştir.","Aferin! Kırmızı","Harikasın Elif! Kırmızı","Red","Maviyi bulabilir misin?","Şimdi maviyi göster.","Haydi maviyi bulalım!","Elif, maviyi bulabilir misin?","Elif, şimdi maviyi göster.","Elif, haydi maviyi bulalım!","Mavi balonu bul.","Elif, mavi balonu patlat.","Mavi renkli olanı göster.","Mavi olanları eşleştir.","Aferin! Mavi","Harikasın Elif! Mavi","Blue","Sarıyı bulabilir misin?","Şimdi sarıyı göster.","Haydi sarıyı bulalım!","Elif, sarıyı bulabilir misin?","Elif, şimdi sarıyı göster.","Elif, haydi sarıyı bulalım!","Sarı balonu bul.","Elif, sarı balonu patlat.","Sarı renkli olanı göster.","Sarı olanları eşleştir.","Aferin! Sarı","Harikasın Elif! Sarı","Yellow","Yeşili bulabilir misin?","Şimdi yeşili göster.","Haydi yeşili bulalım!","Elif, yeşili bulabilir misin?","Elif, şimdi yeşili göster.","Elif, haydi yeşili bulalım!","Yeşil balonu bul.","Elif, yeşil balonu patlat.","Yeşil renkli olanı göster.","Yeşil olanları eşleştir.","Aferin! Yeşil","Harikasın Elif! Yeşil","Green","Turuncuyu bulabilir misin?","Şimdi turuncuyu göster.","Haydi turuncuyu bulalım!","Elif, turuncuyu bulabilir misin?","Elif, şimdi turuncuyu göster.","Elif, haydi turuncuyu bulalım!","Turuncu balonu bul.","Elif, turuncu balonu patlat.","Turuncu renkli olanı göster.","Turuncu olanları eşleştir.","Aferin! Turuncu","Harikasın Elif! Turuncu","Orange","Moru bulabilir misin?","Şimdi moru göster.","Haydi moru bulalım!","Elif, moru bulabilir misin?","Elif, şimdi moru göster.","Elif, haydi moru bulalım!","Mor balonu bul.","Elif, mor balonu patlat.","Mor renkli olanı göster.","Mor olanları eşleştir.","Aferin! Mor","Harikasın Elif! Mor","Purple","Beyazı bulabilir misin?","Şimdi beyazı göster.","Haydi beyazı bulalım!","Elif, beyazı bulabilir misin?","Elif, şimdi beyazı göster.","Elif, haydi beyazı bulalım!","Beyaz balonu bul.","Elif, beyaz balonu patlat.","Beyaz renkli olanı göster.","Beyaz olanları eşleştir.","Aferin! Beyaz","Harikasın Elif! Beyaz","White","Siyahı bulabilir misin?","Şimdi siyahı göster.","Haydi siyahı bulalım!","Elif, siyahı bulabilir misin?","Elif, şimdi siyahı göster.","Elif, haydi siyahı bulalım!","Siyah balonu bul.","Elif, siyah balonu patlat.","Siyah renkli olanı göster.","Siyah olanları eşleştir.","Aferin! Siyah","Harikasın Elif! Siyah","Black","Kahverengiyi bulabilir misin?","Şimdi kahverengiyi göster.","Haydi kahverengiyi bulalım!","Elif, kahverengiyi bulabilir misin?","Elif, şimdi kahverengiyi göster.","Elif, haydi kahverengiyi bulalım!","Kahverengi balonu bul.","Elif, kahverengi balonu patlat.","Kahverengi renkli olanı göster.","Kahverengi olanları eşleştir.","Aferin! Kahverengi","Harikasın Elif! Kahverengi","Brown","Pembeyi bulabilir misin?","Şimdi pembeyi göster.","Haydi pembeyi bulalım!","Elif, pembeyi bulabilir misin?","Elif, şimdi pembeyi göster.","Elif, haydi pembeyi bulalım!","Pembe balonu bul.","Elif, pembe balonu patlat.","Pembe renkli olanı göster.","Pembe olanları eşleştir.","Aferin! Pembe","Harikasın Elif! Pembe","Pink","Hangi renk?","Aynı renkleri bul.","Balonu patlat.","Doğru renkli sepeti bul.","Nesneleri renklerine ayır.","Renkleri eşleştir.","Bu hangi renk?","Haydi renkleri öğrenelim!","Aynı renkte olanı göster.","Bir renk seç."])
+          attempted=set()
+          b=pathlib.Path('/tmp/previous/audited.enc').read_bytes()
+          assert b[:6]==b'VOICE1'
+          key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(password)
+          with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+              old=json.load(t.extractfile('report.json'))
+              accepted.update({p:t.extractfile(n).read() for p,n in old['index'].items()})
+          assert len(accepted)==113
+          assert set(old['missing'])==expected-accepted.keys()
+          for f in files:
+              b=f.read_bytes()
+              assert b[:6]==b'VOICE1'
+              key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(password)
+              plain=AESGCM(key).decrypt(b[22:34],b[34:],None)
+              with tarfile.open(fileobj=io.BytesIO(plain),mode='r:gz') as t:
+                  rows=json.load(t.extractfile('output/report.json'))
+                  for r in rows:
+                      attempted.add(r['expected'])
+                      assert r['expected'] in expected
+                      if not r['accepted'] or r['expected'] in accepted: continue
+                      with wave.open(io.BytesIO(t.extractfile(r['file']).read()),'rb') as w:
+                          if w.getsampwidth()!=2 or w.getnchannels()!=1: continue
+                          rate=w.getframerate()
+                          samples=array.array('h',w.readframes(w.getnframes()))
+                      if not samples or max(map(abs,samples))<100: continue
+                      n=min(len(samples),int(rate*.08))
+                      for i in range(n): samples[len(samples)-n+i]=int(samples[len(samples)-n+i]*(n-i-1)/n)
+                      samples.extend([0]*int(rate*.2))
+                      buf=io.BytesIO()
+                      with wave.open(buf,'wb') as w:
+                          w.setparams((1,2,rate,0,'NONE','not compressed'))
+                          w.writeframes(samples.tobytes())
+                      accepted[r['expected']]=buf.getvalue()
+          assert len(expected)==140, f'Expected phrase count: {len(expected)}'
+          print(f'Authenticated packages: {len(files)}; attempted: {len(attempted)}; ASR accepted and tail faded: {len(accepted)}; missing: {len(expected-accepted.keys())}')
+          import hashlib
+          out=io.BytesIO()
+          with tarfile.open(fileobj=out,mode='w:gz') as t:
+              index={}
+              for phrase,data in accepted.items():
+                  name=hashlib.sha256(phrase.encode()).hexdigest()+'.wav'
+                  index[phrase]=name
+                  info=tarfile.TarInfo(name);info.size=len(data);t.addfile(info,io.BytesIO(data))
+              data=json.dumps({'index':index,'missing':sorted(expected-accepted.keys())},ensure_ascii=False).encode()
+              info=tarfile.TarInfo('report.json');info.size=len(data);t.addfile(info,io.BytesIO(data))
+          salt=os.urandom(16);nonce=os.urandom(12)
+          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
+          pathlib.Path('audited.enc').write_bytes(b'VOICE1'+salt+nonce+AESGCM(key).encrypt(nonce,out.getvalue(),None))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merged-colors-voice
+          path: audited.enc
+          if-no-files-found: error
+          retention-days: 30
