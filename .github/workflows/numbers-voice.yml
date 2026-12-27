@@ -1,0 +1,129 @@
+name: Numbers 150 reference recordings
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/numbers-voice.yml'
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate secrets before expensive generation
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          if [ "${#VOICE_ENCRYPTION_KEY}" -lt 32 ]; then
+            echo 'Encryption secret must contain at least 32 characters.'
+            exit 1
+          fi
+          test -n "$VOICE_REPO_TOKEN"
+  voice:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    env:
+      SHARD: ${{ matrix.shard }}
+      HF_HUB_DISABLE_XET: '1'
+      PIP_NO_CACHE_DIR: '1'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libsndfile1
+          pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install chatterbox-tts faster-whisper cryptography
+      - name: Fetch private reference
+        env:
+          VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
+        run: |
+          test -n "$VOICE_REPO_TOKEN"
+          curl --fail --silent --show-error -H "Authorization: Bearer $VOICE_REPO_TOKEN" -H "Accept: application/vnd.github.raw+json" https://api.github.com/repos/savasgngr/-MinikKasifler-Voice/contents/reference.wav -o /tmp/reference.wav
+          ffmpeg -loglevel error -y -i /tmp/reference.wav -ac 1 -ar 24000 -af "highpass=f=75,lowpass=f=9500,afftdn=nr=10:nf=-40" /tmp/reference-clean.wav
+          rm /tmp/reference.wav
+      - name: Generate privately
+        run: |
+          mkdir -p output
+          python - <<'PY' >/tmp/voice-private.log 2>&1
+          import subprocess, re, json, os, unicodedata
+          import torch
+          import torchaudio
+          from faster_whisper import WhisperModel
+          from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+          torch.set_num_threads(2)
+          asr = WhisperModel("base", device="cpu", compute_type="int8")
+          def norm(s):
+              return re.sub(r"[^\w]+", " ", unicodedata.normalize("NFC",s).lower().replace("i\u0307","i")).strip()
+          def recognize(path, lang="tr"):
+              segs, _ = asr.transcribe(path, language=lang, beam_size=3, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
+              segs = list(segs)
+              return " ".join(s.text for s in segs).strip(), [w for s in segs for w in (s.words or [])]
+          model = ChatterboxMultilingualTTS.from_pretrained(device="cpu")
+          os.makedirs("output/verified",exist_ok=True)
+          os.makedirs("output/rejected",exist_ok=True)
+          report=[]
+          phrases = ["Bir","One","Bir rakamını bul.","Bir rakamını göster.","Şimdi biri göster.","Haydi biri bulalım!","Bir tane top bul.","Bir tane nesne seç.","Bir tane küp topla.","Bir tane topu sepete koy.","Aferin! Bir","Harikasın Elif! Bir","Elif, bir rakamını bul.","Elif, bir tane top bulabilir misin?","İki","Two","İki rakamını bul.","İki rakamını göster.","Şimdi ikiyi göster.","Haydi ikiyi bulalım!","İki tane top bul.","İki tane nesne seç.","İki tane küp topla.","İki tane topu sepete koy.","Aferin! İki","Harikasın Elif! İki","Elif, iki rakamını bul.","Elif, iki tane top bulabilir misin?","Üç","Three","Üç rakamını bul.","Üç rakamını göster.","Şimdi üçü göster.","Haydi üçü bulalım!","Üç tane top bul.","Üç tane nesne seç.","Üç tane küp topla.","Üç tane topu sepete koy.","Aferin! Üç","Harikasın Elif! Üç","Elif, üç rakamını bul.","Elif, üç tane top bulabilir misin?","Dört","Four","Dört rakamını bul.","Dört rakamını göster.","Şimdi dördü göster.","Haydi dördü bulalım!","Dört tane top bul.","Dört tane nesne seç.","Dört tane küp topla.","Dört tane topu sepete koy.","Aferin! Dört","Harikasın Elif! Dört","Elif, dört rakamını bul.","Elif, dört tane top bulabilir misin?","Beş","Five","Beş rakamını bul.","Beş rakamını göster.","Şimdi beşi göster.","Haydi beşi bulalım!","Beş tane top bul.","Beş tane nesne seç.","Beş tane küp topla.","Beş tane topu sepete koy.","Aferin! Beş","Harikasın Elif! Beş","Elif, beş rakamını bul.","Elif, beş tane top bulabilir misin?","Altı","Six","Altı rakamını bul.","Altı rakamını göster.","Şimdi altıyı göster.","Haydi altıyı bulalım!","Altı tane top bul.","Altı tane nesne seç.","Altı tane küp topla.","Altı tane topu sepete koy.","Aferin! Altı","Harikasın Elif! Altı","Elif, altı rakamını bul.","Elif, altı tane top bulabilir misin?","Yedi","Seven","Yedi rakamını bul.","Yedi rakamını göster.","Şimdi yediyi göster.","Haydi yediyi bulalım!","Yedi tane top bul.","Yedi tane nesne seç.","Yedi tane küp topla.","Yedi tane topu sepete koy.","Aferin! Yedi","Harikasın Elif! Yedi","Elif, yedi rakamını bul.","Elif, yedi tane top bulabilir misin?","Sekiz","Eight","Sekiz rakamını bul.","Sekiz rakamını göster.","Şimdi sekizi göster.","Haydi sekizi bulalım!","Sekiz tane top bul.","Sekiz tane nesne seç.","Sekiz tane küp topla.","Sekiz tane topu sepete koy.","Aferin! Sekiz","Harikasın Elif! Sekiz","Elif, sekiz rakamını bul.","Elif, sekiz tane top bulabilir misin?","Dokuz","Nine","Dokuz rakamını bul.","Dokuz rakamını göster.","Şimdi dokuzu göster.","Haydi dokuzu bulalım!","Dokuz tane top bul.","Dokuz tane nesne seç.","Dokuz tane küp topla.","Dokuz tane topu sepete koy.","Aferin! Dokuz","Harikasın Elif! Dokuz","Elif, dokuz rakamını bul.","Elif, dokuz tane top bulabilir misin?","On","Ten","On rakamını bul.","On rakamını göster.","Şimdi onu göster.","Haydi onu bulalım!","On tane top bul.","On tane nesne seç.","On tane küp topla.","On tane topu sepete koy.","Aferin! On","Harikasın Elif! On","Elif, on rakamını bul.","Elif, on tane top bulabilir misin?","Kaç tane var?","Nesneleri say.","Eksik rakamı bul.","Hangisi daha az?","Hangisi daha çok?","Sayıları eşleştir.","Haydi sayalım!","Doğru rakamı seç.","Sepete koy.","Birlikte sayalım!"]
+          for i, phrase in enumerate(phrases):
+              if i % 10 != int(os.environ['SHARD']): continue
+              print(f"Generating item {i+1}/{len(phrases)}",flush=True)
+              lang = "en" if phrase in ["One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten"] else "tr"
+              for attempt, temp in enumerate([0.55,0.45,0.35,0.65,0.5,0.4]):
+                  torch.manual_seed(2026+i+attempt*100)
+                  wav = model.generate(phrase, language_id=lang, audio_prompt_path="/tmp/reference-clean.wav", temperature=temp, cfg_weight=[0.3,0.5,0.4,0.5,0.6,0.45][attempt], exaggeration=0.55)
+                  torchaudio.save("/tmp/generated.wav", wav.cpu(), model.sr)
+                  heard, words = recognize("/tmp/generated.wav",lang)
+                  expected=norm(phrase).split()
+                  prefix=norm(" ".join(w.word for w in words[:len(expected)]))
+                  end=wav.shape[-1]/model.sr
+                  subprocess.run(["ffmpeg","-loglevel","error","-y","-i","/tmp/generated.wav","-af","highpass=f=60,alimiter=limit=0.85,apad=pad_dur=0.35","/tmp/candidate.wav"],check=True)
+                  actual,_=recognize("/tmp/candidate.wav",lang)
+                  ok=norm(actual)==norm(phrase)
+                  dest=f"output/{'verified' if ok else 'rejected'}/{i+1}-{attempt+1}.wav"
+                  import shutil
+                  shutil.copyfile("/tmp/candidate.wav",dest)
+                  report.append(dict(expected=phrase,raw=heard,recognized=actual,accepted=ok,seconds=end,file=dest))
+                  if ok: break
+              with open("output/report.json","w",encoding="utf8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          with open("output/report.json","w",encoding="utf8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          PY
+      - name: Encrypt output
+        if: always()
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, tarfile, pathlib
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ["VOICE_ENCRYPTION_KEY"].encode()
+          assert len(password)>=32
+          if not pathlib.Path("output/report.json").exists():
+              raise SystemExit("No voice report generated")
+          with tarfile.open("/tmp/voice.tar.gz","w:gz") as t: t.add("output")
+          salt=os.urandom(16)
+          nonce=os.urandom(12)
+          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
+          encrypted=AESGCM(key).encrypt(nonce,pathlib.Path("/tmp/voice.tar.gz").read_bytes(),None)
+          pathlib.Path("voice.enc").write_bytes(b"VOICE1"+salt+nonce+encrypted)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: numbers-voice-${{ matrix.shard }}
+          path: voice.enc
+          if-no-files-found: error
+          retention-days: 30
+      - name: Clean private data
+        if: always()
+        run: rm -rf output /tmp/reference.wav /tmp/reference-clean.wav /tmp/generated.wav /tmp/candidate.wav /tmp/voice.tar.gz /tmp/voice-private.log
