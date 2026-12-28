@@ -1,0 +1,91 @@
+name: Render 60 upgraded toy objects
+on:
+  push:
+    paths: ['.github/workflows/colors-objects-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        object: [balloon, ball, car, block, shirt, cup]
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y blender
+      - name: Render original studio objects
+        env:
+          OBJECT: ${{ matrix.object }}
+        run: |
+          mkdir -p assets
+          cat > /tmp/render.py <<'PY'
+          import bpy, math, os
+          from mathutils import Vector
+          palette={'red':'E52932','blue':'2265D8','yellow':'F5D322','green':'249B45','orange':'F78122','purple':'813EB0','white':'F5F5F5','black':'171717','brown':'81512F','pink':'F28CB6'}
+          def linear(v): return v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4
+          def mat(name,h,rough=.35):
+              m=bpy.data.materials.new(name);m.use_nodes=True
+              p=m.node_tree.nodes.get('Principled BSDF');p.inputs['Base Color'].default_value=tuple(linear(int(h[i:i+2],16)/255) for i in (0,2,4))+(1,);p.inputs['Roughness'].default_value=rough
+              return m
+          def finish(o,m):
+              o.data.materials.append(m)
+              for p in o.data.polygons:p.use_smooth=True
+              return o
+          def sphere(loc,scale,m):
+              bpy.ops.mesh.primitive_uv_sphere_add(segments=48,ring_count=32,location=loc);o=bpy.context.object;o.scale=scale;return finish(o,m)
+          def cube(loc,scale,m,bevel=.12):
+              bpy.ops.mesh.primitive_cube_add(size=1,location=loc);o=bpy.context.object;o.scale=scale;bpy.ops.object.transform_apply(location=False,rotation=False,scale=True);o.data.materials.append(m);b=o.modifiers.new('Rounded edges','BEVEL');b.width=bevel;b.segments=5;o.modifiers.new('Normals','WEIGHTED_NORMAL');return o
+          def cyl(loc,r,d,m,rot=(0,0,0)):
+              bpy.ops.mesh.primitive_cylinder_add(vertices=64,radius=r,depth=d,location=loc,rotation=rot);return finish(bpy.context.object,m)
+          def aim(o,p):o.rotation_euler=(Vector(p)-o.location).to_track_quat('-Z','Y').to_euler()
+          kind=os.environ['OBJECT']
+          for name,h in palette.items():
+              bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
+              m=mat(name,h,.26 if kind in ('balloon','car','ball','cup') else .48);dark=mat('rubber','252525',.65);glass=mat('windows','33465B',.2);metal=mat('hub','B8C0C5',.3)
+              if kind=='balloon':
+                  sphere((0,0,1.25),(.76,.72,.96),m);cyl((0,0,.28),.075,.13,m);sphere((0,0,.20),(.11,.09,.045),m)
+                  curve=bpy.data.curves.new('string','CURVE');curve.dimensions='3D';curve.bevel_depth=.012;sp=curve.splines.new('BEZIER');sp.bezier_points.add(2)
+                  for p,co in zip(sp.bezier_points,[(0,0,.2),(.12,0,-.05),(-.12,0,-.35)]):p.co=co;p.handle_left_type=p.handle_right_type='AUTO'
+                  o=bpy.data.objects.new('string',curve);bpy.context.collection.objects.link(o);curve.materials.append(m)
+              elif kind=='ball':sphere((0,0,.9),(.9,.9,.9),m)
+              elif kind=='block':cube((0,0,.85),(1.65,1.65,1.65),m,.15)
+              elif kind=='car':
+                  sphere((0,0,.55),(1.18,.62,.38),m)
+                  sphere((-.19,0,.89),(.68,.49,.43),glass)
+                  sphere((-.24,0,1.12),(.59,.49,.20),m)
+                  for y in (-.49,.49):
+                      cube((-.15,y,.91),(.075,.05,.43),m,.02)
+                      sphere((.22,y,.69),(.09,.07,.045),m)
+                      sphere((.91,y,.61),(.18,.12,.10),mat('headlight','FFF2C4',.18))
+                      sphere((-1.02,y,.61),(.09,.12,.09),mat('tail','A52222',.25))
+                  cube((1.08,0,.39),(.18,.77,.13),metal,.06)
+                  cube((-1.08,0,.39),(.18,.77,.13),metal,.06)
+                  for x in (-.69,.69):
+                      for y in (-.57,.57):
+                          cyl((x,y,.33),.32,.22,dark,(math.pi/2,0,0));cyl((x,y*1.19,.33),.15,.035,metal,(math.pi/2,0,0))
+              elif kind=='shirt':
+                  # Flat-lay fabric silhouette with rounded edges and collar.
+                  pts=[(-.48,0,1.65),(-.98,0,1.36),(-.76,0,.98),(-.49,0,1.1),(-.49,0,.12),(.49,0,.12),(.49,0,1.1),(.76,0,.98),(.98,0,1.36),(.48,0,1.65),(.25,0,1.69),(.16,0,1.52),(0,0,1.46),(-.16,0,1.52),(-.25,0,1.69)]
+                  mesh=bpy.data.meshes.new('shirt');mesh.from_pydata(pts,[],[list(range(len(pts)))]);mesh.update();o=bpy.data.objects.new('shirt',mesh);bpy.context.collection.objects.link(o);o.data.materials.append(m);sol=o.modifiers.new('Fabric','SOLIDIFY');sol.thickness=.045;b=o.modifiers.new('Seams','BEVEL');b.width=.025;b.segments=4
+              elif kind=='cup':
+                  verts=[];faces=[];N=64
+                  for r,z in [(.48,.12),(.62,1.35),(.55,1.35),(.41,.22)]:
+                      verts.extend([(r*math.cos(2*math.pi*i/N),r*math.sin(2*math.pi*i/N),z) for i in range(N)])
+                  for j in range(3):
+                      for i in range(N):faces.append((j*N+i,j*N+(i+1)%N,(j+1)*N+(i+1)%N,(j+1)*N+i))
+                  faces.extend([tuple(reversed(range(N))),tuple(range(3*N,4*N))]);mesh=bpy.data.meshes.new('cup');mesh.from_pydata(verts,[],faces);mesh.update();o=bpy.data.objects.new('cup',mesh);bpy.context.collection.objects.link(o);finish(o,m)
+              scene=bpy.context.scene;scene.render.engine='CYCLES';scene.cycles.samples=96;scene.cycles.use_denoising=True
+              scene.world.color=(.35,.35,.35)
+              for loc,power,size in [((3,-4,5),600,4),((-3,-2,3),400,3),((1,3,5),500,3)]:
+                  bpy.ops.object.light_add(type='AREA',location=loc);o=bpy.context.object;o.data.energy=power;o.data.shape='DISK';o.data.size=size;aim(o,(0,0,.8))
+              bpy.ops.object.camera_add(location=(2.8,-5,2.9) if kind!='shirt' else (0,-6,1.1));o=bpy.context.object;aim(o,(0,0,.85));o.data.type='ORTHO';o.data.ortho_scale=3.1;scene.camera=o
+              scene.render.resolution_x=512;scene.render.resolution_y=512;scene.render.resolution_percentage=100;scene.render.film_transparent=True;scene.render.image_settings.file_format='PNG';scene.render.image_settings.color_mode='RGBA';scene.render.filepath=os.path.abspath('assets/color_'+kind+'_'+name+'.png');bpy.ops.render.render(write_still=True)
+          PY
+          blender -b -t 2 --python /tmp/render.py
+          test "$(find assets -name '*.png' | wc -l)" = 10
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colors-objects-v2-${{ matrix.object }}
+          path: assets/*.png
+          retention-days: 30
