@@ -1,0 +1,94 @@
+name: Audit merged number recordings
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/audit-numbers-retry68.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52232585314
+          pattern: numbers-retry68-*
+          path: /tmp/encrypted
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52232372072
+          name: audited-numbers-voice
+          path: /tmp/previous
+      - run: pip install cryptography
+      - name: Verify and clean recordings
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, tarfile, io, json, wave, array, math
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
+          files=list(pathlib.Path('/tmp/encrypted').rglob('voice.enc'))
+          assert len(files)==10
+          accepted={}
+          expected=set(["Bir","One","Bir rakamını bul.","Bir rakamını göster.","Şimdi biri göster.","Haydi biri bulalım!","Bir tane top bul.","Bir tane nesne seç.","Bir tane küp topla.","Bir tane topu sepete koy.","Aferin! Bir","Harikasın Elif! Bir","Elif, bir rakamını bul.","Elif, bir tane top bulabilir misin?","İki","Two","İki rakamını bul.","İki rakamını göster.","Şimdi ikiyi göster.","Haydi ikiyi bulalım!","İki tane top bul.","İki tane nesne seç.","İki tane küp topla.","İki tane topu sepete koy.","Aferin! İki","Harikasın Elif! İki","Elif, iki rakamını bul.","Elif, iki tane top bulabilir misin?","Üç","Three","Üç rakamını bul.","Üç rakamını göster.","Şimdi üçü göster.","Haydi üçü bulalım!","Üç tane top bul.","Üç tane nesne seç.","Üç tane küp topla.","Üç tane topu sepete koy.","Aferin! Üç","Harikasın Elif! Üç","Elif, üç rakamını bul.","Elif, üç tane top bulabilir misin?","Dört","Four","Dört rakamını bul.","Dört rakamını göster.","Şimdi dördü göster.","Haydi dördü bulalım!","Dört tane top bul.","Dört tane nesne seç.","Dört tane küp topla.","Dört tane topu sepete koy.","Aferin! Dört","Harikasın Elif! Dört","Elif, dört rakamını bul.","Elif, dört tane top bulabilir misin?","Beş","Five","Beş rakamını bul.","Beş rakamını göster.","Şimdi beşi göster.","Haydi beşi bulalım!","Beş tane top bul.","Beş tane nesne seç.","Beş tane küp topla.","Beş tane topu sepete koy.","Aferin! Beş","Harikasın Elif! Beş","Elif, beş rakamını bul.","Elif, beş tane top bulabilir misin?","Altı","Six","Altı rakamını bul.","Altı rakamını göster.","Şimdi altıyı göster.","Haydi altıyı bulalım!","Altı tane top bul.","Altı tane nesne seç.","Altı tane küp topla.","Altı tane topu sepete koy.","Aferin! Altı","Harikasın Elif! Altı","Elif, altı rakamını bul.","Elif, altı tane top bulabilir misin?","Yedi","Seven","Yedi rakamını bul.","Yedi rakamını göster.","Şimdi yediyi göster.","Haydi yediyi bulalım!","Yedi tane top bul.","Yedi tane nesne seç.","Yedi tane küp topla.","Yedi tane topu sepete koy.","Aferin! Yedi","Harikasın Elif! Yedi","Elif, yedi rakamını bul.","Elif, yedi tane top bulabilir misin?","Sekiz","Eight","Sekiz rakamını bul.","Sekiz rakamını göster.","Şimdi sekizi göster.","Haydi sekizi bulalım!","Sekiz tane top bul.","Sekiz tane nesne seç.","Sekiz tane küp topla.","Sekiz tane topu sepete koy.","Aferin! Sekiz","Harikasın Elif! Sekiz","Elif, sekiz rakamını bul.","Elif, sekiz tane top bulabilir misin?","Dokuz","Nine","Dokuz rakamını bul.","Dokuz rakamını göster.","Şimdi dokuzu göster.","Haydi dokuzu bulalım!","Dokuz tane top bul.","Dokuz tane nesne seç.","Dokuz tane küp topla.","Dokuz tane topu sepete koy.","Aferin! Dokuz","Harikasın Elif! Dokuz","Elif, dokuz rakamını bul.","Elif, dokuz tane top bulabilir misin?","On","Ten","On rakamını bul.","On rakamını göster.","Şimdi onu göster.","Haydi onu bulalım!","On tane top bul.","On tane nesne seç.","On tane küp topla.","On tane topu sepete koy.","Aferin! On","Harikasın Elif! On","Elif, on rakamını bul.","Elif, on tane top bulabilir misin?","Kaç tane var?","Nesneleri say.","Eksik rakamı bul.","Hangisi daha az?","Hangisi daha çok?","Sayıları eşleştir.","Haydi sayalım!","Doğru rakamı seç.","Sepete koy.","Birlikte sayalım!"])
+          attempted=set()
+          b=pathlib.Path('/tmp/previous/audited.enc').read_bytes()
+          assert b[:6]==b'VOICE1'
+          key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(password)
+          with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+              old=json.load(t.extractfile('report.json'))
+              accepted.update({p:t.extractfile(n).read() for p,n in old['index'].items()})
+          assert len(accepted)==82
+          assert set(old['missing'])==expected-accepted.keys()
+          for f in files:
+              b=f.read_bytes()
+              assert b[:6]==b'VOICE1'
+              key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(password)
+              plain=AESGCM(key).decrypt(b[22:34],b[34:],None)
+              with tarfile.open(fileobj=io.BytesIO(plain),mode='r:gz') as t:
+                  rows=json.load(t.extractfile('output/report.json'))
+                  for r in rows:
+                      attempted.add(r['expected'])
+                      assert r['expected'] in expected
+                      if not r['accepted'] or r['expected'] in accepted: continue
+                      with wave.open(io.BytesIO(t.extractfile(r['file']).read()),'rb') as w:
+                          if w.getsampwidth()!=2 or w.getnchannels()!=1: continue
+                          rate=w.getframerate()
+                          samples=array.array('h',w.readframes(w.getnframes()))
+                      if not samples or max(map(abs,samples))<100: continue
+                      n=min(len(samples),int(rate*.08))
+                      for i in range(n): samples[len(samples)-n+i]=int(samples[len(samples)-n+i]*(n-i-1)/n)
+                      samples.extend([0]*int(rate*.2))
+                      buf=io.BytesIO()
+                      with wave.open(buf,'wb') as w:
+                          w.setparams((1,2,rate,0,'NONE','not compressed'))
+                          w.writeframes(samples.tobytes())
+                      accepted[r['expected']]=buf.getvalue()
+          assert len(expected)==150, f'Expected phrase count: {len(expected)}'
+          print(f'Authenticated packages: {len(files)}; attempted: {len(attempted)}; ASR accepted and tail faded: {len(accepted)}; missing: {len(expected-accepted.keys())}')
+          import hashlib
+          out=io.BytesIO()
+          with tarfile.open(fileobj=out,mode='w:gz') as t:
+              index={}
+              for phrase,data in accepted.items():
+                  name=hashlib.sha256(phrase.encode()).hexdigest()+'.wav'
+                  index[phrase]=name
+                  info=tarfile.TarInfo(name);info.size=len(data);t.addfile(info,io.BytesIO(data))
+              data=json.dumps({'index':index,'missing':sorted(expected-accepted.keys())},ensure_ascii=False).encode()
+              info=tarfile.TarInfo('report.json');info.size=len(data);t.addfile(info,io.BytesIO(data))
+          salt=os.urandom(16);nonce=os.urandom(12)
+          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
+          pathlib.Path('audited.enc').write_bytes(b'VOICE1'+salt+nonce+AESGCM(key).encrypt(nonce,out.getvalue(),None))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merged-numbers-voice
+          path: audited.enc
+          if-no-files-found: error
+          retention-days: 30
