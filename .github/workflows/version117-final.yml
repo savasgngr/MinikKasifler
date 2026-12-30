@@ -1,0 +1,309 @@
+name: Minik Kasifler V1.1.7
+on:
+  push:
+    paths: ['.github/workflows/version117-final.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Bundle animal recordings
+        run: |
+          mkdir -p app/src/main/assets
+          python3 - <<'PY'
+          import subprocess, hashlib
+          base='https://raw.githubusercontent.com/elinsoft-ltd/ReadTheStupidText/main/src/Dino/DinoReader.App/Resources/Raw/animal-sounds/'
+          hashes=set()
+          for key,source in {'dog':'dog','cat':'cat','cow':'cow','sheep':'sheep','chicken':'hen','duck':'duck','horse':'horse','goat':'goat','rooster':'rooster','owl':'owl','frog':'frog'}.items():
+              raw='/tmp/'+key+'.m4a'
+              out='app/src/main/assets/'+key+'.ogg'
+              if subprocess.run(['curl','-fL','--retry','3','-o',raw,base+source+'.m4a']).returncode: continue
+              subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-af','highpass=f=60,loudnorm=I=-19:TP=-2:LRA=7','-ac','1','-ar','44100','-c:a','libvorbis',out],check=True)
+              digest=hashlib.sha256(open(out,'rb').read()).hexdigest()
+              assert digest not in hashes
+              hashes.add(digest)
+          import json, os, urllib.parse
+          credits=[]
+          sources={'turkey':'Turkey Gobble-SoundBible.com-1935194723.mp3','goose':'Canadian Geese Honk-SoundBible.com-611844731.mp3','zebra':'Zebra Call-SoundBible.com-1950273764.mp3','parrot':'parrot_talking-Marta_Lorena-1628309170.mp3','rooster':'Rooster Crow-SoundBible.com-1802551702.mp3','owl':'Owl Hooting-SoundBible.com-1155496330.mp3','frog':'Frogs-Lisa_Redfern-1150052170.mp3'}
+          for key,filename in sources.items():
+              out='app/src/main/assets/'+key+'.ogg'
+              if os.path.isfile(out) and os.path.getsize(out)>0: continue
+              url='https://soundbible.com/mp3/'+urllib.parse.quote(filename)
+              raw='/tmp/'+key+'.mp3'
+              if subprocess.run(['curl','-fL','--retry','2','--max-time','40','-o',raw,url]).returncode: continue
+              if subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-t','5','-af','loudnorm=I=-19:TP=-2:LRA=7','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode:
+                  if os.path.exists(out): os.remove(out)
+                  continue
+              credits.append({'animal':key,'source':url,'credit':filename})
+          # Wikimedia Commons: accept only reusable recordings with explicit license metadata.
+          import urllib.request, re
+          queries={'donkey':'donkey braying','wolf':'wolf howling','tiger':'tiger roar','seal':'seal vocalization','eagle':'eagle call','penguin':'penguin call','camel':'camel vocalization','fox':'fox bark','lion':'lion roar','bear':'bear growl','elephant':'elephant trumpet','monkey':'monkey call','dolphin':'dolphin whistle'}
+          for key,query in queries.items():
+              out='app/src/main/assets/'+key+'.ogg'
+              if os.path.isfile(out) and os.path.getsize(out)>0: continue
+              try:
+                  params={'action':'query','generator':'search','gsrsearch':query+' filetype:audio','gsrnamespace':6,'gsrlimit':8,'prop':'imageinfo','iiprop':'url|extmetadata','format':'json'}
+                  req=urllib.request.Request('https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode(params),headers={'User-Agent':'MinikKasifler/1.0 educational audio collection (https://github.com/savasgngr/MinikKasifler)'})
+                  data=json.load(urllib.request.urlopen(req,timeout=25))
+                  for page in data.get('query',{}).get('pages',{}).values():
+                      info=page['imageinfo'][0]
+                      meta=info.get('extmetadata',{})
+                      license=meta.get('LicenseShortName',{}).get('value','')
+                      if not license.startswith(('CC BY','CC0','Public domain')): continue
+                      if 'NC' in license or 'ND' in license: continue
+                      if key not in page['title'].lower(): continue
+                      raw='/tmp/'+key+'.audio'
+                      if subprocess.run(['curl','-fL','--max-time','35','-o',raw,info['url']]).returncode: continue
+                      if subprocess.run(['ffmpeg','-v','error','-y','-i',raw,'-t','5','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode:
+                          if os.path.exists(out): os.remove(out)
+                          continue
+                      credits.append({'animal':key,'title':page['title'],'source':info.get('descriptionurl',info['url']),'license':license,'author':meta.get('Artist',{}).get('value','')})
+                      break
+              except Exception as exc: print(key,exc,flush=True)
+          import pathlib
+          if subprocess.run(['git','clone','--depth','1','https://github.com/abbas-research/EchoZoo.git','/tmp/echozoo']).returncode==0:
+              for p in pathlib.Path('/tmp/echozoo').rglob('*'):
+                  if p.suffix.lower() not in ('.mp3','.wav','.ogg','.m4a'): continue
+                  key=p.stem.lower().replace('-sound','').replace('_sound','')
+                  if key=='hen': key='chicken'
+                  if key not in 'bear camel cat cow dog duck elephant frog goat chicken horse lion monkey owl rooster tiger wolf'.split(): continue
+                  out='app/src/main/assets/'+key+'.ogg'
+                  if os.path.isfile(out) and os.path.getsize(out)>0: continue
+                  if subprocess.run(['ffmpeg','-v','error','-y','-i',str(p),'-t','5','-ac','1','-ar','44100','-c:a','libvorbis',out]).returncode==0:
+                      credits.append({'animal':key,'source':'https://github.com/abbas-research/EchoZoo','file':str(p.relative_to('/tmp/echozoo')),'license':'CC0 (repository README)'})
+                  elif os.path.exists(out): os.remove(out)
+          old='dog cat cow sheep chicken duck horse goat lion bear elephant monkey dolphin'.split()
+          new='rooster owl frog turkey goose zebra parrot donkey wolf tiger seal eagle penguin camel fox'.split()
+          def verified(keys):
+              return [k for k in keys if os.path.isfile('app/src/main/assets/'+k+'.ogg') and os.path.getsize('app/src/main/assets/'+k+'.ogg')>0 and subprocess.run(['ffprobe','-v','error','app/src/main/assets/'+k+'.ogg']).returncode==0]
+          first,second=verified(old),verified(new)
+          print('Level 3:',first,'Level 8:',second,flush=True)
+          assert len(first)>=10 and len(second)>=10, 'Each sound level requires ten distinct animals'
+          with open('app/src/main/assets/animal-audio-credits.json','w') as f: json.dump(credits,f,indent=2)
+          PY
+      - name: Verify animal PNG assets
+        run: |
+          for animal in elephant lion cow cat dog horse sheep goat chicken duck monkey giraffe rabbit bear dolphin fish; do
+            test -s "app/src/main/assets/cartoon_${animal}.png" || exit 1
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51996760610
+          name: preserved421-encrypted
+          path: /tmp/narration
+      - run: pip install cryptography pillow 'rembg[cpu]'
+      - name: Integrate narration and safe alternatives
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import pathlib,json,subprocess,unicodedata,re,hashlib,os,io,tarfile
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          b=pathlib.Path('/tmp/narration/preserved421.enc').read_bytes()
+          key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(os.environ['VOICE_ENCRYPTION_KEY'].encode())
+          root=pathlib.Path('app/src/main/assets/narration');root.mkdir(exist_ok=True)
+          def norm(s): return re.sub(r'[^\w]+',' ',unicodedata.normalize('NFC',s).replace('İ','i').lower()).strip()
+          index={}
+          with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+              report=json.load(t.extractfile('report.json'))
+              for phrase,name in report['index'].items():
+                  k=norm(phrase);assert k not in index
+                  out=hashlib.sha256(k.encode()).hexdigest()+'.ogg'
+                  subprocess.run(['ffmpeg','-v','error','-y','-i','pipe:0','-af','loudnorm=I=-19:TP=-2:LRA=7','-c:a','libvorbis',str(root/out)],input=t.extractfile(name).read(),check=True)
+                  index[k]=out
+          assert len(index)==421
+          def group(k):
+              k=re.sub(r'^elif ','',k)
+              m=re.fullmatch(r'(?:şimdi |haydi )?(.+?) (?:bulabilir misin|göster|bulalım)',k)
+              if m:return ('question',m[1])
+              m=re.fullmatch(r'(?:aferin|harikasın elif) (.+)',k)
+              if m:return ('praise',m[1])
+              return ('exact',k)
+          originals=dict(index)
+          for phrase in report['missing']:
+              k=norm(phrase)
+              options=[x for x in originals if group(x)==group(k)]
+              if k in ('aferin','harikasın elif'): options=[x for x in originals if x in ('aferin','harikasın elif')]
+              if options:index[k]=originals[sorted(options)[0]]
+              else: print('No safe equivalent:',phrase)
+          print('Unique audio:',len(originals),'Mapped phrases:',len(index),'Unmapped:',439-len(index))
+          assert len(index)==431 and all('denizanas' in norm(x) for x in report['missing'] if norm(x) not in index), 'Unexpected missing phrases'
+          (root/'index.json').write_text(json.dumps(index,ensure_ascii=False))
+          p=next(pathlib.Path('app/src/main/java').rglob('MainActivity.java'))
+          s=p.read_text()
+          start=s.index('void levelMenu(){')
+          end=s.index('void save(){',start)
+          s=s[:start]+'''void levelMenu(){playing=false;screen();locked=true;int saved=getPreferences(0).getInt("l"+cat,0);int round=getPreferences(0).getInt("q"+cat,0);
+          stage.removeAllViews();if(root.getParent()!=null)((android.view.ViewGroup)root.getParent()).removeView(root);stage.addView(root,new FrameLayout.LayoutParams(-1,-1));root.setPadding(dp(12),dp(4),dp(12),dp(4));
+          tile(root,"‹ Ana sayfa",14,colors[1],32,()->home());label(data[cat][0],22);
+          tile(root,saved>=10?"Baştan oyna":"Devam et • Seviye "+(saved+1),18,colors[2],40,()->{level=saved>=10?0:saved;q=saved>=10?0:round;game();});
+          for(int j=0;j<2;j++){LinearLayout r=row();LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,0,1);r.setLayoutParams(rp);for(int i=j*5;i<j*5+5;i++){final int k=i;tile(r,"Seviye "+(i+1)+(i<saved?" ✓":""),16,i<saved?colors[2]:colors[i%6],40,()->{level=k;q=0;game();});android.view.View v=r.getChildAt(r.getChildCount()-1);LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)v.getLayoutParams();lp.height=-1;v.setLayoutParams(lp);}}
+          }
+          '''+s[end:]
+          old='ArrayList<String> animalPool(){ArrayList<String> p=new ArrayList<>();if(level>=5)p.addAll(Arrays.asList(newAnimals));else{p.addAll(Arrays.asList(data[0]).subList(1,data[0].length));p.addAll(Arrays.asList(extra[0]));}return p;}'
+          assert s.count(old)==1
+          s=s.replace(old,old.replace('return p;','p.removeIf(x->x.startsWith("@jellyfish|"));return p;'))
+          helper="""MediaPlayer narrationPlayer; org.json.JSONObject narrationIndex;
+          void stopNarration(){if(narrationPlayer!=null){narrationPlayer.release();narrationPlayer=null;}}
+          String narrationKey(String s){return java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFC).replace("İ","i").toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\\\p{L}\\\\p{N}_]+"," ").trim();}
+          boolean narrate(String s,Runnable done){try{if(narrationIndex==null){try(java.io.InputStream in=getAssets().open("narration/index.json")){java.io.ByteArrayOutputStream b=new java.io.ByteArrayOutputStream();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)b.write(buf,0,n);narrationIndex=new org.json.JSONObject(b.toString("UTF-8"));}}String file=narrationIndex.optString(narrationKey(s),"");if(file.isEmpty())return false;stopNarration();if(ready)tts.stop();try(android.content.res.AssetFileDescriptor fd=getAssets().openFd("narration/"+file)){MediaPlayer player=new MediaPlayer();narrationPlayer=player;player.setDataSource(fd.getFileDescriptor(),fd.getStartOffset(),fd.getLength());player.prepare();float vol=getPreferences(0).getInt("speechVol",100)/100f;player.setVolume(vol,vol);player.setOnCompletionListener(x->{if(narrationPlayer==x){stopNarration();if(done!=null)done.run();}});duck();player.start();android.util.Log.i(\"MinikVoice\",\"Bundled recording started\");return true;}}catch(Exception ex){stopNarration();return false;}}
+          """
+          s=s.replace('Bundle speechParams()',helper+'Bundle speechParams()',1)
+          s=s.replace('void say(String s,Locale l){if(ready)', 'void say(String s,Locale l){if(cat==0&&narrate(s,null))return;if(ready)',1)
+          s=s.replace('void screen(){','void screen(){stopNarration();',1).replace('void animalSound(String[] a){','void animalSound(String[] a){stopNarration();',1).replace('void reward(String[] a){','void reward(String[] a){stopNarration();',1)
+          s=s.replace('h.postDelayed(advance,ready?22000:delay(6500));','h.postDelayed(advance,ready?22000:delay(6500));if(cat==0){String praise=(q%3==0&&!childName().isEmpty()?"Harikasın "+childName()+"! ":"Aferin! ")+a[1];if(narrate(praise,()->h.postDelayed(()->{if(epoch!=e)return;if(!narrate(a[2],()->{h.removeCallbacks(advance);h.postDelayed(advance,delay(5000));})){say(a[2],Locale.US);h.removeCallbacks(advance);h.postDelayed(advance,delay(6500));}},delay(2000))))return;}',1)
+          s=s.replace('protected void onDestroy(){','protected void onDestroy(){stopNarration();',1)
+          p.write_text(s)
+          
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52152992652
+          name: final-colors-voice-v2
+          path: /tmp/colorvoice
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52346334980
+          pattern: colors-objects-v2-*
+          merge-multiple: true
+          path: /tmp/colorobjects
+      - name: Integrate V1.1.7 colors
+        env:
+          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import pathlib,json,subprocess,unicodedata,re,hashlib,os,io,tarfile,shutil
+          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          assets=pathlib.Path('app/src/main/assets')
+          imgs=list(pathlib.Path('/tmp/colorobjects').rglob('color_*.png'))
+          assert len(imgs)==60
+          for f in imgs: shutil.copyfile(f,assets/f.name)
+          root=assets/'narration'
+          index=json.loads((root/'index.json').read_text())
+          b=pathlib.Path('/tmp/colorvoice/audited.enc').read_bytes()
+          key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(os.environ['VOICE_ENCRYPTION_KEY'].encode())
+          def norm(s): return re.sub(r'[^\w]+',' ',unicodedata.normalize('NFC',s).replace('İ','i').lower()).strip()
+          with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
+              report=json.load(t.extractfile('report.json'))
+              assert len(report['index'])==137
+              for phrase,name in report['index'].items():
+                  k=norm(phrase)
+                  if k in index: continue
+                  out=hashlib.sha256(k.encode()).hexdigest()+'.ogg'
+                  subprocess.run(['ffmpeg','-v','error','-y','-i','pipe:0','-af','loudnorm=I=-19:TP=-2:LRA=7','-c:a','libvorbis',str(root/out)],input=t.extractfile(name).read(),check=True)
+                  index[k]=out
+          assert all(norm(p) in index and (root/index[norm(p)]).is_file() for p in report['index'])
+          assert len({norm(p) for p in report['index']})==137
+          print('Verified all 137 color narration keys and audio assets')
+          (root/'index.json').write_text(json.dumps(index,ensure_ascii=False))
+          p=next(pathlib.Path('app/src/main/java').rglob('MainActivity.java'))
+          s=p.read_text().replace('case 1:balloons();break;','case 1:colorGame();break;').replace('if(cat==0&&narrate(s,null))','if((cat==0||cat==1)&&narrate(s,null))').replace('if(cat==0){String praise=','if(cat==0||cat==1){String praise=').replace('void balloons(){',"void colorGame(){\nscreen();locked=false;stage.removeAllViews();if(root.getParent()!=null)((android.view.ViewGroup)root.getParent()).removeView(root);stage.addView(root,new FrameLayout.LayoutParams(-1,-1));root.setPadding(dp(12),dp(3),dp(12),dp(6));\nLinearLayout bar=row();tile(bar,\"‹ Ana sayfa\",14,colors[1],32,()->home());tile(bar,\"Renkler • Seviye \"+(level+1)+\"/10\",14,colors[2],32,()->levelMenu());\nString[] names={\"Kırmızı\",\"Mavi\",\"Sarı\",\"Yeşil\",\"Turuncu\",\"Mor\",\"Pembe\",\"Beyaz\",\"Siyah\",\"Kahverengi\"};\nString[] en={\"Red\",\"Blue\",\"Yellow\",\"Green\",\"Orange\",\"Purple\",\"Pink\",\"White\",\"Black\",\"Brown\"};\nString[] acc={\"kırmızıyı\",\"maviyi\",\"sarıyı\",\"yeşili\",\"turuncuyu\",\"moru\",\"pembeyi\",\"beyazı\",\"siyahı\",\"kahverengiyi\"};\nString[] kinds={\"ball\",\"balloon\",\"balloon\",\"block\",\"ball\",\"car\",\"block\",\"cup\",\"shirt\",\"cup\"};\nint n=level<4?4:level<6?7:10;int target=(level==0?q%n:new Random().nextInt(n));String kind=level==9?new String[]{\"ball\",\"balloon\",\"car\",\"block\",\"shirt\",\"cup\"}[q%6]:level==8?(q%2==0?\"shirt\":\"cup\"):kinds[level];\nString prompt=level==2?\"Elif, \"+names[target].toLowerCase(tr)+\" balonu patlat.\":level==1?names[target]+\" balonu bul.\":level==3?names[target]+\" olanları eşleştir.\":level==7?\"Doğru renkli sepeti bul.\":q%3==0?acc[target].substring(0,1).toUpperCase(tr)+acc[target].substring(1)+\" bulabilir misin?\":q%3==1?\"Şimdi \"+acc[target]+\" göster.\":\"Haydi \"+acc[target]+\" bulalım!\";\nfeedback=label(prompt,20);say(prompt,tr);tile(root,\"🔊 Tekrar dinle\",14,colors[5],30,()->say(prompt,tr));\nif(level==3||level==7){ImageView sample=colorPicture(\"block\",en[target]);root.addView(sample,new LinearLayout.LayoutParams(-1,0,0.65f));}\nArrayList<Integer> options=new ArrayList<>();for(int i=0;i<n;i++)if(i!=target)options.add(i);Collections.shuffle(options);options=new ArrayList<>(options.subList(0,level<2?1:level<5?2:3));options.add(target);Collections.shuffle(options);\nLinearLayout cards=row();cards.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));for(int i:options){ImageView pic=colorPicture(kind,en[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(6),dp(3),dp(6),dp(3));cards.addView(pic,lp);pic.setContentDescription(names[i]);pic.setOnClickListener(w->{if(locked)return;if(i==target){pic.animate().scaleX(1.1f).scaleY(1.1f).setDuration(220).start();reward(new String[]{\"\",names[i],en[i]});}else{pic.animate().alpha(.5f).setDuration(150).withEndAction(()->pic.animate().alpha(1).setDuration(150).start()).start();}});}\n}\nImageView colorPicture(String kind,String english){ImageView v=new ImageView(this);v.setScaleType(ImageView.ScaleType.FIT_CENTER);v.setBackground(bg(0xfff2f6ff,18));try(java.io.InputStream in=getAssets().open(\"color_\"+kind+\"_\"+english.toLowerCase(Locale.ROOT)+\".png\")){v.setImageBitmap(BitmapFactory.decodeStream(in));}catch(Exception e){}return v;}\n"+'void balloons(){',1).replace('if(!getPreferences(0).getBoolean("nameAsked",false))askName();','label("V1.1.7",12);if(!getPreferences(0).getBoolean("nameAsked",false))askName();',1)
+          from PIL import Image,ImageDraw,ImageFont,ImageFilter
+          from rembg import remove,new_session
+          im=Image.open(assets/'forest_home.png').convert('RGBA')
+          w,h=im.size
+          session=new_session('u2netp')
+          def crop(name,rect,cut=True):
+              pic=im.crop(tuple(round(v*(w if i%2==0 else h)) for i,v in enumerate(rect)))
+              if cut: pic=remove(pic,session=session)
+              pic.save(assets/('home_'+name+'.png'))
+          crop('elif',(0,.12,.245,.83))
+          crop('logo',(.275,0,.755,.225))
+          for name,rect in {'animal':(.252,.25,.382,.44),'car':(.397,.25,.527,.44),'fruit':(.54,.25,.665,.44),'shapes':(.82,.25,.95,.44),'numbers':(.242,.55,.38,.73),'paint':(.54,.55,.67,.73),'puzzle':(.68,.55,.81,.73),'memory':(.83,.55,.96,.73)}.items(): crop(name,rect)
+          # Independently generated 3D artwork; no full-menu bitmap overlay.
+          for name in ['forest','music','daily','drawing']:
+              f=assets/('home_'+name+'.webp')
+              with Image.open(f) as pic:
+                  assert pic.width>=300 and pic.height>=300
+                  pic.verify()
+          # Make a large color-category icon from the existing upgraded color objects.
+          color_icon=Image.new('RGBA',(384,384))
+          for key,pos in [('yellow',(92,0)),('blue',(0,154)),('red',(184,154))]:
+              ball=Image.open(assets/('color_ball_'+key+'.png')).convert('RGBA')
+              ball=ball.crop(ball.getchannel('A').getbbox())
+              ball.thumbnail((200,200),Image.Resampling.LANCZOS)
+              color_icon.alpha_composite(ball,pos)
+          color_icon.save(assets/'home_colors.png')
+          (assets/'forest_home.png').unlink()
+          start=s.index('void home(){')
+          end=s.index('void levelMenu(){',start)
+          s=s[:start]+"void home(){\nplaying=false;screen();stage.removeAllViews();\nLinearLayout page=new LinearLayout(this);page.setOrientation(1);page.setPadding(dp(8),dp(4),dp(8),dp(5));page.setBackgroundColor(Color.TRANSPARENT);ImageView scenery=forestImage(\"home_forest.webp\");scenery.setScaleType(ImageView.ScaleType.CENTER_CROP);stage.addView(scenery,new FrameLayout.LayoutParams(-1,-1));stage.addView(page,new FrameLayout.LayoutParams(-1,-1));\nLinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);page.addView(top,new LinearLayout.LayoutParams(-1,0,0.17f));\nTextView profile=forestText(\"👑 \"+(childName().isEmpty()?\"Elif\":childName()),0xffad7138,0xfffff5d5,18);top.addView(profile,new LinearLayout.LayoutParams(0,-1,1));profile.setOnClickListener(v->parentGate());\nImageView logo=forestImage(\"home_logo.png\");top.addView(logo,new LinearLayout.LayoutParams(0,-1,3));\nforestControl(top,getPreferences(0).getInt(\"speechVol\",100)>0?\"🔊\":\"🔇\",0xff197ac8,()->{int vol=getPreferences(0).getInt(\"speechVol\",100);getPreferences(0).edit().putInt(\"speechVol\",vol>0?0:100).apply();home();});\nforestControl(top,musicEnabled?\"♫\":\"♪\",0xff9135b5,()->{musicEnabled=!musicEnabled;getPreferences(0).edit().putBoolean(\"music\",musicEnabled).apply();if(music!=null){if(musicEnabled)music.play();else music.pause();}home();});forestControl(top,\"⚙\",0xffe89921,()->parentGate());\nLinearLayout body=new LinearLayout(this);page.addView(body,new LinearLayout.LayoutParams(-1,0,0.73f));\nLinearLayout girl=new LinearLayout(this);girl.setOrientation(1);girl.setGravity(Gravity.CENTER);ImageView mascot=forestImage(\"home_elif.png\");girl.addView(mascot,new LinearLayout.LayoutParams(-1,0,3));TextView welcome=forestText(\"Haydi keşfedelim, \"+(childName().isEmpty()?\"Elif\":childName())+\"!\",0xffffdf9c,0xff59371b,16);girl.addView(welcome,new LinearLayout.LayoutParams(-1,0,1));body.addView(girl,new LinearLayout.LayoutParams(0,-1,1.15f));\nLinearLayout grid=new LinearLayout(this);grid.setOrientation(1);body.addView(grid,new LinearLayout.LayoutParams(0,-1,4.85f));\nString[] names={\"Hayvanlar Alemi\",\"Renkler\",\"Sayılar\",\"Şekiller\",\"Meyve ve sebzeler\",\"Taşıtlar\",\"Yapbozlar\",\"Müzik\",\"Hafıza\",\"Günlük yaşam\",\"Çizim\",\"Boyama\"};\nString[] files={\"home_animal.png\",\"home_colors.png\",\"home_numbers.png\",\"home_shapes.png\",\"home_fruit.png\",\"home_car.png\",\"home_puzzle.png\",\"home_music.webp\",\"home_memory.png\",\"home_daily.webp\",\"home_drawing.webp\",\"home_paint.png\"};\nString[] glyph={\"\",\"\",\"123\",\"● ▲ ■\",\"🍎 🍐\",\"\",\"🧩\",\"🎵\",\"🃏\",\"\",\"✏️\",\"🎨\"};int[] palette={0xff92d942,0xffe9a63a,0xffef77ad,0xffa477e5,0xfff5ce43,0xff57b8ed,0xff53d1b5,0xffac78e5,0xffed89b9,0xff8bd4e8,0xfff4a65b,0xffb19aef};\nfor(int row=0;row<2;row++){LinearLayout line=new LinearLayout(this);grid.addView(line,new LinearLayout.LayoutParams(-1,0,1));for(int col=0;col<6;col++){final int c=row*6+col;LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(3),dp(3),dp(3),dp(3));GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{Color.rgb((Color.red(palette[c])*3+255)/4,(Color.green(palette[c])*3+255)/4,(Color.blue(palette[c])*3+255)/4),palette[c]});surface.setCornerRadius(dp(16));surface.setStroke(dp(3),Color.rgb(Math.max(0,Color.red(palette[c])-30),Math.max(0,Color.green(palette[c])-30),Math.max(0,Color.blue(palette[c])-25)));card.setBackground(surface);card.setElevation(dp(5));card.setFocusable(true);card.setOnTouchListener((v,e)->{if(e.getAction()==0)v.animate().scaleX(.96f).scaleY(.96f).setDuration(90).start();else if(e.getAction()==1||e.getAction()==3)v.animate().scaleX(1).scaleY(1).setDuration(120).start();return false;});LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-1,1);cp.setMargins(dp(3),dp(3),dp(3),dp(3));line.addView(card,cp);\nif(files[c].isEmpty()){TextView icon=forestText(glyph[c],Color.TRANSPARENT,0xff55341c,38);card.addView(icon,new LinearLayout.LayoutParams(-1,0,3));}else{ImageView pic=forestImage(files[c]);card.addView(pic,new LinearLayout.LayoutParams(-1,0,3));}\nTextView name=forestText(names[c],0xffffdc9d,0xff593016,13);name.setMaxLines(2);if(android.os.Build.VERSION.SDK_INT>=26)name.setAutoSizeTextTypeUniformWithConfiguration(8,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);card.addView(name,new LinearLayout.LayoutParams(-1,0,1.35f));card.setContentDescription(names[c]);card.setOnClickListener(v->{cat=c;levelMenu();});}}\nLinearLayout bottom=new LinearLayout(this);bottom.setGravity(Gravity.CENTER_VERTICAL);page.addView(bottom,new LinearLayout.LayoutParams(-1,0,0.10f));int done=0;for(int i=0;i<data.length;i++)done+=Math.min(10,getPreferences(0).getInt(\"l\"+i,0));TextView progress=forestText(\"⭐ Seviye: \"+Math.min(120,done+1)+\" / 120\",0xfff8f5e8,0xff44351f,15);bottom.addView(progress,new LinearLayout.LayoutParams(0,-1,1));Switch auto=new Switch(this);auto.setText(\"Otomatik ilerleme\");auto.setTextColor(0xff593016);auto.setBackground(bg(0xffffe7b0,16));auto.setPadding(dp(12),0,dp(12),0);auto.setChecked(getPreferences(0).getBoolean(\"autoAdvance\",true));auto.setOnCheckedChangeListener((b,on)->getPreferences(0).edit().putBoolean(\"autoAdvance\",on).apply());bottom.addView(auto,new LinearLayout.LayoutParams(0,-1,1));forestControl(bottom,\"?\",0xff197ac8,()->new AlertDialog.Builder(this).setTitle(\"Nasıl oynanır?\").setMessage(\"Bir kategori seç, seviyeni aç ve sesli yönergeleri takip et.\").setPositiveButton(\"Tamam\",null).show());if(!getPreferences(0).getBoolean(\"nameAsked\",false))askName();\n}\nImageView forestImage(String file){ImageView v=new ImageView(this);v.setScaleType(ImageView.ScaleType.FIT_CENTER);try(java.io.InputStream in=getAssets().open(file)){v.setImageBitmap(BitmapFactory.decodeStream(in));}catch(Exception e){throw new IllegalStateException(file,e);}return v;}\nTextView forestText(String title,int color,int ink,int size){TextView v=new TextView(this);v.setText(title);v.setTextColor(ink);v.setTextSize(size);v.setGravity(Gravity.CENTER);v.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);GradientDrawable wood=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{color, color==Color.TRANSPARENT?color:android.graphics.Color.rgb(Math.max(0,Color.red(color)-30),Math.max(0,Color.green(color)-25),Math.max(0,Color.blue(color)-18))});wood.setCornerRadius(dp(14));if(color!=Color.TRANSPARENT)wood.setStroke(dp(1),0xffffd99a);v.setBackground(wood);return v;}\nvoid forestControl(LinearLayout row,String title,int color,Runnable action){TextView v=forestText(title,color,Color.WHITE,20);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),-1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));row.addView(v,lp);v.setOnClickListener(x->action.run());}\n\nclass ForestScenery extends android.view.View {\n final android.graphics.Paint p=new android.graphics.Paint(3);\n ForestScenery(android.content.Context c){super(c);}\n void oval(android.graphics.Canvas c,float x,float y,float rx,float ry,int color){p.setColor(color);c.drawOval(x-rx,y-ry,x+rx,y+ry,p);}\n protected void onDraw(android.graphics.Canvas c){super.onDraw(c);float w=getWidth(),h=getHeight();p.setShader(new android.graphics.LinearGradient(0,0,0,h,new int[]{0xff8ed9f5,0xffd8f3b5,0xff559e35},null,android.graphics.Shader.TileMode.CLAMP));c.drawRect(0,0,w,h,p);p.setShader(null);\n oval(c,w*.84f,h*.13f,h*.075f,h*.075f,0xffffe8a0);\n for(int i=0;i<9;i++){float x=w*i/8f;oval(c,x,h*.77f,w*.19f,h*.31f, i%2==0?0xff80bf58:0xff9bd16b);}\n for(int i=0;i<8;i++){float x=w*i/7f;float y=h*(.17f+(i%3)*.06f);p.setColor(0xff82502c);c.drawRoundRect(x-h*.018f,y,x+h*.018f,h*.86f,h*.012f,h*.012f,p);oval(c,x,y,h*.16f,h*.18f,0xff397e39);oval(c,x-h*.07f,y-h*.06f,h*.11f,h*.12f,0xff65ad46);oval(c,x+h*.06f,y-h*.07f,h*.10f,h*.11f,0xff83c55a);}\n oval(c,w*.5f,h*1.08f,w*.8f,h*.25f,0xff4b9633);\n }\n}\n"+s[end:]
+          s=s.replace('if(milestone&&level<10){game();return;}','if(milestone&&level<10){if(getPreferences(0).getBoolean("autoAdvance",true))game();else levelMenu();return;}')
+          assert 'forest_home.png' not in s
+          assert 'if((cat==0||cat==1)&&narrate(s,null))' in s
+          assert 'if(cat==0||cat==1){String praise=' in s
+          p.write_text(s)
+          g=pathlib.Path('app/build.gradle')
+          g.write_text(g.read_text().replace('versionCode 1;', 'versionCode 18;').replace("versionName '0.1'", "versionName '1.1.7'"))
+          print('V1.1.7: 60 color images, 137 verified color recordings')
+          PY
+      - name: Build APK with cached dependencies and bounded retry
+        timeout-minutes: 20
+        run: |
+          if gradle assembleDebug --offline; then exit 0; fi
+          for attempt in 1 2 3; do
+            if gradle assembleDebug --max-workers=2; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 45)); fi
+          done
+          exit 1
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Capture actual Android home screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n com.savasgngr.minikkasifler/.MainActivity
+            sleep 8
+            adb shell input keyevent 4
+            sleep 2
+            adb exec-out screencap -p > home-preview.png
+            adb shell uiautomator dump /sdcard/home.xml
+            adb pull /sdcard/home.xml home.xml
+            python3 .github/scripts/test-native-home117.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V1.1.7-home-preview
+          path: |
+            home-preview.png
+            home.xml
+            wide-home-preview.png
+            wide-home.xml
+            native-home-test.json
+          retention-days: 7
+      - name: Verify APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk MinikKasifler_V1.1.7.apk
+          unzip -tq MinikKasifler_V1.1.7.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MinikKasifler-V1.1.7
+          path: MinikKasifler_V1.1.7.apk
+          retention-days: 1
+          if-no-files-found: error
