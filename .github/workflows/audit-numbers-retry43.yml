@@ -117,3 +117,5 @@ jobs:
           path: audited.enc
           if-no-files-found: error
           retention-days: 30
+
+# Recheck all encrypted recordings and report current totals.
