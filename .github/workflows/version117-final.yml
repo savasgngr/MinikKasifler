@@ -280,11 +280,6 @@ jobs:
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n com.savasgngr.minikkasifler/.MainActivity
             sleep 8
-            adb shell input keyevent 4
-            sleep 2
-            adb exec-out screencap -p > home-preview.png
-            adb shell uiautomator dump /sdcard/home.xml
-            adb pull /sdcard/home.xml home.xml
             python3 .github/scripts/test-native-home117.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -296,6 +291,8 @@ jobs:
             wide-home-preview.png
             wide-home.xml
             native-home-test.json
+            onboarding.xml
+            test.xml
           retention-days: 7
       - name: Verify APK
         run: |

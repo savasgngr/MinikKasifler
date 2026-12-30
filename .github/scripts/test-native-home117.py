@@ -32,8 +32,20 @@ def home_check(root):
 def get_home(root): 
     home_check(root)
     return root
-initial=ET.parse("home.xml").getroot();get_home(initial)
-results={"compact_cards":12}
+# Complete the actual first-run dialog explicitly. Back merely cancels it,
+# leaves nameAsked false, and causes it to reappear when returning home.
+initial=dump("onboarding")
+skip=[n for n in initial.iter("node") if (n.get("text") or "").casefold()=="atla" and n.get("clickable")=="true"]
+if skip:
+    assert len(skip)==1
+    tap(skip[0])
+root=dump("home")
+get_home(root)
+with open("home-preview.png","wb") as f: subprocess.run(["adb","exec-out","screencap","-p"],stdout=f,check=True)
+results={"compact_cards":12,"onboarding_choice_completed":bool(skip)}
+def record():
+    Path("native-home-test.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+record()
 for category in names[:2]:
     root=get_home(dump())
     tap(find(root,**{"content-desc":category,"clickable":"true"})[0])
@@ -50,6 +62,7 @@ for category in names[:2]:
     assert back,"Home button missing"
     tap(back[0]);get_home(dump())
     results[category+"_navigation"]=True
+    print("Navigation test passed:",category,flush=True);record()
 results["color_bundled_voice_started"]=True
 root=get_home(dump());sw=home_check(root);original=sw.get("checked")
 tap(sw);changed=home_check(dump()).get("checked");assert changed!=original
@@ -58,6 +71,7 @@ adb("shell","am","start","-n","com.savasgngr.minikkasifler/.MainActivity");time.
 root=get_home(dump());assert home_check(root).get("checked")==changed
 tap(home_check(root));assert home_check(dump()).get("checked")==original
 results["auto_persistence"]=True
+record()
 try:
     adb("shell","wm","size","720x1280");time.sleep(3)
     adb("shell","am","force-stop","com.savasgngr.minikkasifler")
@@ -65,6 +79,7 @@ try:
     get_home(dump("wide-home"))
     with open("wide-home-preview.png","wb") as f: subprocess.run(["adb","exec-out","screencap","-p"],stdout=f,check=True)
     results["wide_cards"]=12
+    record()
 finally:
     adb("shell","wm","size","reset")
 Path("native-home-test.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
