@@ -72,9 +72,9 @@ jobs:
               with tarfile.open(fileobj=io.BytesIO(plain),mode='r:gz') as t:
                   rows=json.load(t.extractfile('output/report.json'))
                   for r in rows:
-                      attempted.add(r['expected'])
                       assert r['expected'] in expected
                       if r['expected'] not in missing_before: continue
+                      attempted.add(r['expected'])
                       if not r['accepted']:
                           p=r['expected']; heard=r.get('recognized') or ''
                           lang='en' if norm(p) in number_words['en'] else 'tr'
