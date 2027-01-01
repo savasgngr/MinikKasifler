@@ -58,8 +58,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53025165998
-          name: final-numbers-voice
+          run-id: 53181915349
+          name: final-numbers-voice-v2
           path: /tmp/audit
       - name: Generate privately
         env:
@@ -67,7 +67,11 @@ jobs:
         run: |
           mkdir -p output
           python - <<'PY' >/tmp/voice-private.log 2>&1
-          import subprocess, re, json, os, unicodedata
+          import subprocess, re, json, os, unicodedata, traceback
+          def diagnostic(exc):
+              for frame in traceback.extract_tb(exc.__traceback__):
+                  print('TRACE:',os.path.basename(frame.filename),frame.lineno,frame.name,flush=True)
+              print('ERROR:',type(exc).__name__,flush=True)
           import torch
           import torchaudio
           from faster_whisper import WhisperModel
@@ -103,13 +107,15 @@ jobs:
               for attempt, temp in enumerate([0.42,0.32,0.58,0.72,0.38,0.45,0.55,0.35,0.65,0.5]):
                   torch.manual_seed(179271+i+attempt*100)
                   try:
-                      wav = model.generate(phrase, language_id=lang, audio_prompt_path="/tmp/reference-clean.wav", temperature=temp, cfg_weight=[0.3,0.5,0.4,0.5,0.6,0.45,0.35,0.65,0.55,0.25][attempt], exaggeration=[0.35,0.45,0.25,0.55,0.4,0.3,0.6,0.2,0.5,0.38][attempt])
+                      prompt=phrase if attempt<3 else phrase.rstrip('.!?')+'.'
+                      wav = model.generate(prompt, language_id=lang, audio_prompt_path="/tmp/reference-clean.wav", temperature=temp, cfg_weight=[0.3,0.5,0.4,0.5,0.6,0.45,0.35,0.65,0.55,0.25][attempt], exaggeration=[0.35,0.45,0.25,0.55,0.4,0.3,0.6,0.2,0.5,0.38][attempt])
                       if attempt>=5 and len(phrase.split())>=2:
                           tokens=phrase.split(); cut=len(tokens)//2
                           parts=[model.generate(' '.join(part), language_id=lang, audio_prompt_path='/tmp/reference-clean.wav', temperature=temp, cfg_weight=0.5, exaggeration=0.35) for part in (tokens[:cut],tokens[cut:])]
                           wav=torch.cat([parts[0],parts[0].new_zeros((*parts[0].shape[:-1],int(model.sr*.10))),parts[1]],dim=-1)
                   except Exception as exc:
                       import traceback
+                      diagnostic(exc)
                       print('Generation failure:',type(exc).__name__,flush=True)
                       for frame in traceback.extract_tb(exc.__traceback__):
                           print('Error frame:',os.path.basename(frame.filename),frame.lineno,frame.name,flush=True)
@@ -117,12 +123,20 @@ jobs:
                       continue
                   import soundfile as sf
                   sf.write('/tmp/generated.wav',wav.detach().cpu().float().reshape(-1).numpy(),model.sr,subtype='PCM_16')
-                  heard, words = recognize("/tmp/generated.wav",lang)
+                  try:
+                      heard, words = recognize('/tmp/generated.wav',lang)
+                  except Exception as exc:
+                      diagnostic(exc)
+                      continue
                   expected=norm(phrase).split()
                   prefix=norm(" ".join(w.word or '' for w in words[:len(expected)]))
                   end=wav.shape[-1]/model.sr
                   subprocess.run(["ffmpeg","-loglevel","error","-y","-i","/tmp/generated.wav","-af","highpass=f=60,alimiter=limit=0.85,apad=pad_dur=0.35","/tmp/candidate.wav"],check=True)
-                  actual,_=recognize("/tmp/candidate.wav",lang)
+                  try:
+                      actual,_=recognize('/tmp/candidate.wav',lang)
+                  except Exception as exc:
+                      diagnostic(exc)
+                      continue
                   digits={str(k+1):w for k,w in enumerate(('bir iki üç dört beş altı yedi sekiz dokuz on' if lang=='tr' else 'one two three four five six seven eight nine ten').split())}
                   def dn(s): return ' '.join(digits.get(w,w) for w in norm(s).split())
                   ok=dn(actual)==dn(phrase)
@@ -143,6 +157,9 @@ jobs:
           if p.exists():
               s=p.read_text(errors='replace')
               for line in s.splitlines():
+                  if re.fullmatch(r'TRACE: [\w.<>-]+ \d+ [\w<>-]+',line): print(line)
+                  mframe=re.match(r'\s*File "([^"\n]+)", line (\d+), in ([\w<>]+)',line)
+                  if mframe: print('TRACE:',pathlib.Path(mframe.group(1)).name,mframe.group(2),mframe.group(3))
                   m=re.match(r'(?:Generation failure: |)([A-Za-z]+(?:Error|Exception))(?::|$)',line)
                   if m: print('Error type:',m.group(1))
                   if re.match(r'^Error frame: [\w.]+ \d+ \w+
@@ -288,7 +305,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: final-numbers-voice-v2
+          name: final-numbers-voice-v3
           path: audited.enc
           if-no-files-found: error
           retention-days: 90
