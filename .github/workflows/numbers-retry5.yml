@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [0]
+        shard: [1,2,3,4]
     env:
       SHARD: ${{ matrix.shard }}
       HF_HUB_DISABLE_XET: '1'
@@ -217,6 +217,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
+          run-id: 53270840166
+          name: numbers-retry5-0
+          path: /tmp/encrypted/numbers-retry5-0
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
           run-id: 53025165998
           name: final-numbers-voice
           path: /tmp/previous
@@ -312,7 +318,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: final-numbers-voice-v3-probe
+          name: final-numbers-voice-v3
           path: audited.enc
           if-no-files-found: error
           retention-days: 90
