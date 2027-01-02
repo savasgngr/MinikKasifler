@@ -1,4 +1,4 @@
-name: Numbers final five targeted recordings
+name: Numbers final four targeted recordings
 on:
   workflow_dispatch:
   push:
@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [0,1,2,3,4]
+        shard: [0,1,2,3]
     env:
       SHARD: ${{ matrix.shard }}
       HF_HUB_DISABLE_XET: '1'
@@ -44,8 +44,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg libsndfile1
           pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install 'setuptools<81' 'chatterbox-tts==0.1.7' 'transformers==5.2.0' 'faster-whisper==1.2.1' 'av==18.1.1' cryptography soundfile
+          pip install 'setuptools<81' 'chatterbox-tts==0.1.7' 'transformers==4.2.0' 'faster-whisper==1.2.1' 'av==18.1.1' cryptography soundfile
           pip check
+          python - <<'PY'
+          import pathlib, importlib.util, ast
+          root=pathlib.Path(importlib.util.find_spec('chatterbox').origin).parent
+          files=list(root.rglob('alignment_stream_analyzer.py'))
+          assert len(files)==1
+          p=files[0]
+          source=p.read_text()
+          ast.parse(source)
+          lines=source.splitlines()
+          for i in range(130,min(150,len(lines))):
+              print(f'{i+1}: {lines[i]}')
+          PY
           pip show chatterbox-tts torch torchaudio transformers setuptools faster-whisper av | grep -E '^(Name|Version):'
       - name: Fetch private reference
         env:
@@ -58,8 +70,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53025165998
-          name: final-numbers-voice
+          run-id: 53278027139
+          name: final-numbers-voice-v4
           path: /tmp/audit
       - name: Generate privately
         env:
@@ -97,10 +109,33 @@ jobs:
           key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(os.environ['VOICE_ENCRYPTION_KEY'].encode())
           with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
               report0=json.load(t.extractfile('report.json'))
-          assert len(report0['index'])==145
+              donors={p:t.extractfile(n).read() for p,n in report0['index'].items()}
+          assert len(report0['index'])==146
           phrases=report0['missing']
-          assert len(phrases)==5
+          assert len(phrases)==4
           pathlib.Path("output/report.json").write_text("[]")
+          import soundfile as sf
+          bank={}
+          for p,data in donors.items():
+              donor_lang="en" if p in ["One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten"] else "tr"
+              if donor_lang != ("en" if phrases[int(os.environ['SHARD'])] in ["One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten"] else "tr"): continue
+              wanted=set(norm(phrases[int(os.environ['SHARD'])]).split())
+              if not wanted.intersection(norm(p).split()): continue
+              pathlib.Path('/tmp/donor.wav').write_bytes(data)
+              heard,words=recognize('/tmp/donor.wav',donor_lang)
+              if norm(heard)!=norm(p): continue
+              audio,rate=sf.read(io.BytesIO(data),dtype='float32')
+              if audio.ndim!=1: continue
+              audio=torch.from_numpy(audio).reshape(1,-1)
+              for w in words:
+                  token=norm(w.word)
+                  if token not in wanted or w.probability<0.8: continue
+                  lo=max(0,int(w.start*rate)); hi=min(audio.shape[-1],int(w.end*rate))
+                  if hi<=lo: continue
+                  part=audio[:,lo:hi].clone()
+                  if rate!=model.sr: part=torchaudio.functional.resample(part,rate,model.sr)
+                  bank.setdefault(token,[]).append(part)
+          pathlib.Path('/tmp/donor.wav').unlink(missing_ok=True)
           for i, phrase in enumerate(phrases):
               if i != int(os.environ['SHARD']): continue
               print(f"Generating item {i+1}/{len(phrases)}",flush=True)
@@ -113,6 +148,10 @@ jobs:
                       chunks=[' '.join(tokens[k:k+size]) for k in range(0,len(tokens),size)]
                       parts=[]
                       for chunk in chunks:
+                          token=norm(chunk)
+                          if token in bank:
+                              parts.append(bank[token][attempt % len(bank[token])].clone())
+                              continue
                           prompt=chunk.rstrip('.!?')+'.'
                           try:
                               part=model.generate(prompt,language_id=lang,audio_prompt_path='/tmp/reference-clean.wav',temperature=temp,cfg_weight=0.5,exaggeration=0.35)
@@ -232,8 +271,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53025165998
-          name: final-numbers-voice
+          run-id: 53278027139
+          name: final-numbers-voice-v4
           path: /tmp/previous
       - run: pip install cryptography
       - name: Verify and clean recordings
@@ -246,8 +285,8 @@ jobs:
           from cryptography.hazmat.primitives.ciphers.aead import AESGCM
           password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
           files=list(pathlib.Path('/tmp/encrypted').rglob('voice.enc'))
-          assert len(files)<=5
-          assert {f.parent.name for f in files}<={f'numbers-retry5-{i}' for i in range(5)}
+          assert len(files)<=4
+          assert {f.parent.name for f in files}<={f'numbers-retry5-{i}' for i in range(4)}
           accepted={}
           attempted=set()
           b=pathlib.Path('/tmp/previous/audited.enc').read_bytes()
@@ -256,10 +295,10 @@ jobs:
           with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
               old=json.load(t.extractfile('report.json'))
               accepted.update({p:t.extractfile(n).read() for p,n in old['index'].items()})
-          assert len(accepted)==145
+          assert len(accepted)==146
           previous=dict(accepted)
           missing_before=set(old['missing'])
-          assert len(missing_before)==5 and not missing_before.intersection(previous)
+          assert len(missing_before)==4 and not missing_before.intersection(previous)
           expected=set(previous)|missing_before
           assert len(expected)==150
           import re, unicodedata
@@ -304,11 +343,12 @@ jobs:
                           w.writeframes(samples.tobytes())
                       accepted[r['expected']]=buf.getvalue()
           assert len(expected)==150, f'Expected phrase count: {len(expected)}'
-          assert all(accepted[p]==data for p,data in previous.items())
+          import hashlib
+          assert all(hashlib.sha256(accepted[p]).digest()==hashlib.sha256(data).digest() for p,data in previous.items())
           newly_accepted=set(accepted)-set(previous)
           unattempted=missing_before-attempted
           rejected=attempted-newly_accepted
-          assert len(newly_accepted)+len(rejected)+len(unattempted)==5
+          assert len(newly_accepted)+len(rejected)+len(unattempted)==4
           print(f'Authenticated packages: {len(files)}; preserved: {len(previous)}; attempted: {len(attempted)}; new accepted: {len(newly_accepted)}; rejected: {len(rejected)}; unattempted: {len(unattempted)}; total accepted: {len(accepted)}; missing: {len(expected-accepted.keys())}')
           print(f'Diagnostic only, rejected unique phrases with digit/word equivalent transcript: Turkish {len(digit_equiv["tr"] & rejected)}; English {len(digit_equiv["en"] & rejected)}; no automatic acceptance')
           import hashlib
@@ -327,7 +367,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: final-numbers-voice-v4
+          name: final-numbers-voice-v5
           path: audited.enc
           if-no-files-found: error
           retention-days: 90
