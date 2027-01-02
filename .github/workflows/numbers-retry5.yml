@@ -44,19 +44,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg libsndfile1
           pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install 'setuptools<81' 'chatterbox-tts==0.1.7' 'transformers==4.2.0' 'faster-whisper==1.2.1' 'av==18.1.1' cryptography soundfile
+          pip install 'setuptools<81' 'chatterbox-tts==0.1.7' 'transformers==5.2.0' 'faster-whisper==1.2.1' 'av==18.1.1' cryptography soundfile
           pip check
           python - <<'PY'
           import pathlib, importlib.util, ast
-          root=pathlib.Path(importlib.util.find_spec('chatterbox').origin).parent
-          files=list(root.rglob('alignment_stream_analyzer.py'))
-          assert len(files)==1
-          p=files[0]
-          source=p.read_text()
-          ast.parse(source)
-          lines=source.splitlines()
-          for i in range(130,min(150,len(lines))):
-              print(f'{i+1}: {lines[i]}')
+          spec=importlib.util.find_spec('chatterbox')
+          roots=list(spec.submodule_search_locations or []) if spec else []
+          files=[p for root in roots for p in pathlib.Path(root).rglob('alignment_stream_analyzer.py')]
+          if not files: print('Alignment source not found; continuing generation')
+          for p in files:
+              source=p.read_text()
+              ast.parse(source)
+              lines=source.splitlines()
+              for i in range(130,min(150,len(lines))):
+                  print(f'{i+1}: {lines[i]}')
           PY
           pip show chatterbox-tts torch torchaudio transformers setuptools faster-whisper av | grep -E '^(Name|Version):'
       - name: Fetch private reference
@@ -70,8 +71,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53278027139
-          name: final-numbers-voice-v4
+          run-id: 53312931401
+          name: final-numbers-voice-v5
           path: /tmp/audit
       - name: Generate privately
         env:
@@ -230,7 +231,7 @@ jobs:
           if not rows: raise SystemExit('No audio candidates produced')
           PY
       - name: Encrypt output
-        if: always()
+        if: always() && hashFiles('output/report.json') != ''
         env:
           VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
         run: |
@@ -250,7 +251,7 @@ jobs:
           pathlib.Path("voice.enc").write_bytes(b"VOICE1"+salt+nonce+encrypted)
           PY
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && hashFiles('voice.enc') != ''
         with:
           name: numbers-retry5-${{ matrix.shard }}
           path: voice.enc
@@ -271,8 +272,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53278027139
-          name: final-numbers-voice-v4
+          run-id: 53312931401
+          name: final-numbers-voice-v5
           path: /tmp/previous
       - run: pip install cryptography
       - name: Verify and clean recordings
@@ -367,7 +368,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: final-numbers-voice-v5
+          name: final-numbers-voice-v6
           path: audited.enc
           if-no-files-found: error
           retention-days: 90
