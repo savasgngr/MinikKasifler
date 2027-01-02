@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [0,1,2,3,4]
+        shard: [0]
     env:
       SHARD: ${{ matrix.shard }}
       HF_HUB_DISABLE_XET: '1'
@@ -44,9 +44,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg libsndfile1
           pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install 'setuptools<81' 'chatterbox-tts==0.1.6' 'transformers==4.46.3' faster-whisper cryptography soundfile
+          pip install 'setuptools<81' 'chatterbox-tts==0.1.7' 'transformers==5.2.0' 'faster-whisper==1.2.1' 'av==18.1.1' cryptography soundfile
           pip check
-          pip show chatterbox-tts torch torchaudio transformers setuptools | grep -E '^(Name|Version):'
+          pip show chatterbox-tts torch torchaudio transformers setuptools faster-whisper av | grep -E '^(Name|Version):'
       - name: Fetch private reference
         env:
           VOICE_REPO_TOKEN: ${{ secrets.VOICE_REPO_TOKEN }}
@@ -58,8 +58,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53181915349
-          name: final-numbers-voice-v2
+          run-id: 53025165998
+          name: final-numbers-voice
           path: /tmp/audit
       - name: Generate privately
         env:
@@ -68,7 +68,8 @@ jobs:
           mkdir -p output
           python - <<'PY' >/tmp/voice-private.log 2>&1
           import subprocess, re, json, os, unicodedata, traceback
-          def diagnostic(exc):
+          def diagnostic(exc, stage='unknown'):
+              print('STAGE:',stage,flush=True)
               for frame in traceback.extract_tb(exc.__traceback__):
                   print('TRACE:',os.path.basename(frame.filename),frame.lineno,frame.name,flush=True)
               print('ERROR:',type(exc).__name__,flush=True)
@@ -108,34 +109,39 @@ jobs:
                   torch.manual_seed(179271+i+attempt*100)
                   try:
                       prompt=phrase if attempt<3 else phrase.rstrip('.!?')+'.'
-                      wav = model.generate(prompt, language_id=lang, audio_prompt_path="/tmp/reference-clean.wav", temperature=temp, cfg_weight=[0.3,0.5,0.4,0.5,0.6,0.45,0.35,0.65,0.55,0.25][attempt], exaggeration=[0.35,0.45,0.25,0.55,0.4,0.3,0.6,0.2,0.5,0.38][attempt])
                       if attempt>=5 and len(phrase.split())>=2:
                           tokens=phrase.split(); cut=len(tokens)//2
                           parts=[model.generate(' '.join(part), language_id=lang, audio_prompt_path='/tmp/reference-clean.wav', temperature=temp, cfg_weight=0.5, exaggeration=0.35) for part in (tokens[:cut],tokens[cut:])]
                           wav=torch.cat([parts[0],parts[0].new_zeros((*parts[0].shape[:-1],int(model.sr*.10))),parts[1]],dim=-1)
+                      else:
+                          wav = model.generate(prompt, language_id=lang, audio_prompt_path="/tmp/reference-clean.wav", temperature=temp, cfg_weight=[0.3,0.5,0.4,0.5,0.6,0.45,0.35,0.65,0.55,0.25][attempt], exaggeration=[0.35,0.45,0.25,0.55,0.4,0.3,0.6,0.2,0.5,0.38][attempt])
                   except Exception as exc:
-                      import traceback
-                      diagnostic(exc)
-                      print('Generation failure:',type(exc).__name__,flush=True)
-                      for frame in traceback.extract_tb(exc.__traceback__):
-                          print('Error frame:',os.path.basename(frame.filename),frame.lineno,frame.name,flush=True)
+                      diagnostic(exc,'synthesis')
                       pathlib.Path('output/error-types.txt').open('a').write(type(exc).__name__+'\n')
                       continue
-                  import soundfile as sf
-                  sf.write('/tmp/generated.wav',wav.detach().cpu().float().reshape(-1).numpy(),model.sr,subtype='PCM_16')
+                  try:
+                      import soundfile as sf
+                      sf.write('/tmp/generated.wav',wav.detach().cpu().float().reshape(-1).numpy(),model.sr,subtype='PCM_16')
+                  except Exception as exc:
+                      diagnostic(exc,'pcm_export')
+                      continue
                   try:
                       heard, words = recognize('/tmp/generated.wav',lang)
                   except Exception as exc:
-                      diagnostic(exc)
+                      diagnostic(exc,'asr_raw')
                       continue
                   expected=norm(phrase).split()
                   prefix=norm(" ".join(w.word or '' for w in words[:len(expected)]))
                   end=wav.shape[-1]/model.sr
-                  subprocess.run(["ffmpeg","-loglevel","error","-y","-i","/tmp/generated.wav","-af","highpass=f=60,alimiter=limit=0.85,apad=pad_dur=0.35","/tmp/candidate.wav"],check=True)
+                  try:
+                      subprocess.run(["ffmpeg","-loglevel","error","-y","-i","/tmp/generated.wav","-af","highpass=f=60,alimiter=limit=0.85,apad=pad_dur=0.35","/tmp/candidate.wav"],check=True)
+                  except Exception as exc:
+                      diagnostic(exc,'postprocess')
+                      continue
                   try:
                       actual,_=recognize('/tmp/candidate.wav',lang)
                   except Exception as exc:
-                      diagnostic(exc)
+                      diagnostic(exc,'asr_candidate')
                       continue
                   digits={str(k+1):w for k,w in enumerate(('bir iki üç dört beş altı yedi sekiz dokuz on' if lang=='tr' else 'one two three four five six seven eight nine ten').split())}
                   def dn(s): return ' '.join(digits.get(w,w) for w in norm(s).split())
@@ -162,7 +168,8 @@ jobs:
                   if mframe: print('TRACE:',pathlib.Path(mframe.group(1)).name,mframe.group(2),mframe.group(3))
                   m=re.match(r'(?:Generation failure: |)([A-Za-z]+(?:Error|Exception))(?::|$)',line)
                   if m: print('Error type:',m.group(1))
-                  if re.match(r'^Error frame: [\w.]+ \d+ \w+
+                  if re.fullmatch(r'STAGE: [a-z_]+',line): print(line)
+                  if re.fullmatch(r'ERROR: [A-Za-z]+(?:Error|Exception)',line): print(line)
           p=pathlib.Path('output/report.json')
           rows=json.loads(p.read_text()) if p.exists() else []
           print('Candidates:',len(rows),'Accepted:',sum(bool(r['accepted']) for r in rows))
@@ -305,160 +312,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: final-numbers-voice-v3
+          name: final-numbers-voice-v3-probe
           path: audited.enc
           if-no-files-found: error
           retention-days: 90
-
-# Recheck all encrypted recordings and report current totals.
-,line): print(line)
-                  m=re.match(r'^  File "([^"]+)", line (\d+), in ([\w<>]+)',line)
-                  if m: print('Trace frame:',pathlib.Path(m.group(1)).name,m.group(2),m.group(3))
-          p=pathlib.Path('output/report.json')
-          rows=json.loads(p.read_text()) if p.exists() else []
-          print('Candidates:',len(rows),'Accepted:',sum(bool(r['accepted']) for r in rows))
-          if not rows: raise SystemExit('No audio candidates produced')
-          PY
-      - name: Encrypt output
-        if: always()
-        env:
-          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
-        run: |
-          python - <<'PY'
-          import os, tarfile, pathlib
-          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
-          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-          password=os.environ["VOICE_ENCRYPTION_KEY"].encode()
-          assert len(password)>=32
-          if not pathlib.Path("output/report.json").exists():
-              raise SystemExit("No voice report generated")
-          with tarfile.open("/tmp/voice.tar.gz","w:gz") as t: t.add("output")
-          salt=os.urandom(16)
-          nonce=os.urandom(12)
-          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
-          encrypted=AESGCM(key).encrypt(nonce,pathlib.Path("/tmp/voice.tar.gz").read_bytes(),None)
-          pathlib.Path("voice.enc").write_bytes(b"VOICE1"+salt+nonce+encrypted)
-          PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: numbers-retry5-${{ matrix.shard }}
-          path: voice.enc
-          if-no-files-found: error
-          retention-days: 30
-      - name: Clean private data
-        if: always()
-        run: rm -rf output /tmp/reference.wav /tmp/reference-clean.wav /tmp/generated.wav /tmp/candidate.wav /tmp/voice.tar.gz /tmp/voice-private.log
-  audit:
-    needs: voice
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: numbers-retry5-*
-          path: /tmp/encrypted
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 53025165998
-          name: final-numbers-voice
-          path: /tmp/previous
-      - run: pip install cryptography
-      - name: Verify and clean recordings
-        env:
-          VOICE_ENCRYPTION_KEY: ${{ secrets.VOICE_ENCRYPTION_KEY }}
-        run: |
-          python - <<'PY'
-          import os, pathlib, tarfile, io, json, wave, array, math
-          from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
-          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-          password=os.environ['VOICE_ENCRYPTION_KEY'].encode()
-          files=list(pathlib.Path('/tmp/encrypted').rglob('voice.enc'))
-          assert len(files)<=5
-          assert {f.parent.name for f in files}<={f'numbers-retry5-{i}' for i in range(5)}
-          accepted={}
-          attempted=set()
-          b=pathlib.Path('/tmp/previous/audited.enc').read_bytes()
-          assert b[:6]==b'VOICE1'
-          key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(password)
-          with tarfile.open(fileobj=io.BytesIO(AESGCM(key).decrypt(b[22:34],b[34:],None)),mode='r:gz') as t:
-              old=json.load(t.extractfile('report.json'))
-              accepted.update({p:t.extractfile(n).read() for p,n in old['index'].items()})
-          assert len(accepted)==145
-          previous=dict(accepted)
-          missing_before=set(old['missing'])
-          assert len(missing_before)==5 and not missing_before.intersection(previous)
-          expected=set(previous)|missing_before
-          assert len(expected)==150
-          import re, unicodedata
-          number_words={'tr':'bir iki üç dört beş altı yedi sekiz dokuz on'.split(),'en':'one two three four five six seven eight nine ten'.split()}
-          digits={lang:{str(i+1):word for i,word in enumerate(words)} for lang,words in number_words.items()}
-          digit_equiv={'tr':set(),'en':set()}
-          def norm(s):
-              return re.sub(r'[^\w]+',' ',unicodedata.normalize('NFC',s).lower().replace('i\u0307','i')).strip()
-          def digitnorm(text,lang):
-              return ' '.join(digits[lang].get(w,w) for w in norm(text).split())
-          for f in files:
-              shard=int(f.parent.name.rsplit('-',1)[1])
-              shard_expected=old['missing'][shard]
-              b=f.read_bytes()
-              assert b[:6]==b'VOICE1'
-              key=Scrypt(salt=b[6:22],length=32,n=32768,r=8,p=1).derive(password)
-              plain=AESGCM(key).decrypt(b[22:34],b[34:],None)
-              with tarfile.open(fileobj=io.BytesIO(plain),mode='r:gz') as t:
-                  rows=json.load(t.extractfile('output/report.json'))
-                  for r in rows:
-                      attempted.add(r['expected'])
-                      assert r['expected']==shard_expected and r['expected'] in missing_before
-                      if not r['accepted']:
-                          p=r['expected']; heard=r.get('recognized') or ''
-                          lang='en' if norm(p) in number_words['en'] else 'tr'
-                          if norm(p)!=norm(heard) and digitnorm(p,lang)==digitnorm(heard,lang):
-                              digit_equiv[lang].add(p)
-                      if not r['accepted'] or r['expected'] in accepted: continue
-                      lang='en' if norm(r['expected']) in number_words['en'] else 'tr'
-                      assert digitnorm(r['expected'],lang)==digitnorm(r.get('recognized') or '',lang)
-                      with wave.open(io.BytesIO(t.extractfile(r['file']).read()),'rb') as w:
-                          if w.getsampwidth()!=2 or w.getnchannels()!=1: continue
-                          rate=w.getframerate()
-                          samples=array.array('h',w.readframes(w.getnframes()))
-                      if not samples or max(map(abs,samples))<100: continue
-                      n=min(len(samples),int(rate*.08))
-                      for i in range(n): samples[len(samples)-n+i]=int(samples[len(samples)-n+i]*(n-i-1)/n)
-                      samples.extend([0]*int(rate*.2))
-                      buf=io.BytesIO()
-                      with wave.open(buf,'wb') as w:
-                          w.setparams((1,2,rate,0,'NONE','not compressed'))
-                          w.writeframes(samples.tobytes())
-                      accepted[r['expected']]=buf.getvalue()
-          assert len(expected)==150, f'Expected phrase count: {len(expected)}'
-          assert all(accepted[p]==data for p,data in previous.items())
-          newly_accepted=set(accepted)-set(previous)
-          unattempted=missing_before-attempted
-          rejected=attempted-newly_accepted
-          assert len(newly_accepted)+len(rejected)+len(unattempted)==5
-          print(f'Authenticated packages: {len(files)}; preserved: {len(previous)}; attempted: {len(attempted)}; new accepted: {len(newly_accepted)}; rejected: {len(rejected)}; unattempted: {len(unattempted)}; total accepted: {len(accepted)}; missing: {len(expected-accepted.keys())}')
-          print(f'Diagnostic only, rejected unique phrases with digit/word equivalent transcript: Turkish {len(digit_equiv["tr"] & rejected)}; English {len(digit_equiv["en"] & rejected)}; no automatic acceptance')
-          import hashlib
-          out=io.BytesIO()
-          with tarfile.open(fileobj=out,mode='w:gz') as t:
-              index={}
-              for phrase,data in accepted.items():
-                  name=hashlib.sha256(phrase.encode()).hexdigest()+'.wav'
-                  index[phrase]=name
-                  info=tarfile.TarInfo(name);info.size=len(data);t.addfile(info,io.BytesIO(data))
-              data=json.dumps({'index':index,'missing':sorted(expected-accepted.keys())},ensure_ascii=False).encode()
-              info=tarfile.TarInfo('report.json');info.size=len(data);t.addfile(info,io.BytesIO(data))
-          salt=os.urandom(16);nonce=os.urandom(12)
-          key=Scrypt(salt=salt,length=32,n=32768,r=8,p=1).derive(password)
-          pathlib.Path('audited.enc').write_bytes(b'VOICE1'+salt+nonce+AESGCM(key).encrypt(nonce,out.getvalue(),None))
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: final-numbers-voice-v2
-          path: audited.enc
-          if-no-files-found: error
-          retention-days: 90
-
-# Recheck all encrypted recordings and report current totals.
