@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [1,2,3,4]
+        shard: [0,1,2,3,4]
     env:
       SHARD: ${{ matrix.shard }}
       HF_HUB_DISABLE_XET: '1'
@@ -106,15 +106,30 @@ jobs:
               print(f"Generating item {i+1}/{len(phrases)}",flush=True)
               lang = "en" if phrase in ["One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten"] else "tr"
               for attempt, temp in enumerate([0.42,0.32,0.58,0.72,0.38,0.45,0.55,0.35,0.65,0.5]):
-                  torch.manual_seed(179271+i+attempt*100)
+                  torch.manual_seed(219271+i+attempt*100)
                   try:
-                      prompt=phrase if attempt<3 else phrase.rstrip('.!?')+'.'
-                      if attempt>=5 and len(phrase.split())>=2:
-                          tokens=phrase.split(); cut=len(tokens)//2
-                          parts=[model.generate(' '.join(part), language_id=lang, audio_prompt_path='/tmp/reference-clean.wav', temperature=temp, cfg_weight=0.5, exaggeration=0.35) for part in (tokens[:cut],tokens[cut:])]
-                          wav=torch.cat([parts[0],parts[0].new_zeros((*parts[0].shape[:-1],int(model.sr*.10))),parts[1]],dim=-1)
-                      else:
-                          wav = model.generate(prompt, language_id=lang, audio_prompt_path="/tmp/reference-clean.wav", temperature=temp, cfg_weight=[0.3,0.5,0.4,0.5,0.6,0.45,0.35,0.65,0.55,0.25][attempt], exaggeration=[0.35,0.45,0.25,0.55,0.4,0.3,0.6,0.2,0.5,0.38][attempt])
+                      tokens=phrase.split()
+                      size=[1,2,3,1,2,3,1,2,3,1][attempt]
+                      chunks=[' '.join(tokens[k:k+size]) for k in range(0,len(tokens),size)]
+                      parts=[]
+                      for chunk in chunks:
+                          prompt=chunk.rstrip('.!?')+'.'
+                          try:
+                              part=model.generate(prompt,language_id=lang,audio_prompt_path='/tmp/reference-clean.wav',temperature=temp,cfg_weight=0.5,exaggeration=0.35)
+                          except IndexError as exc:
+                              diagnostic(exc,'alignment_retry')
+                              part=model.generate(' '+chunk.rstrip('.!?')+'!',language_id=lang,audio_prompt_path='/tmp/reference-clean.wav',temperature=0.65,cfg_weight=0.3,exaggeration=0.25)
+                          part=part.detach().cpu().float().reshape(1,-1)
+                          active=torch.where(part.abs()[0]>0.008)[0]
+                          if active.numel()==0: raise ValueError('Empty fragment')
+                          lo=max(0,int(active[0])-int(model.sr*.035))
+                          hi=min(part.shape[-1],int(active[-1])+int(model.sr*.06))
+                          parts.append(part[:,lo:hi])
+                      joined=[]
+                      for part in parts:
+                          if joined: joined.append(part.new_zeros((1,int(model.sr*.075))))
+                          joined.append(part)
+                      wav=torch.cat(joined,dim=-1)
                   except Exception as exc:
                       diagnostic(exc,'synthesis')
                       pathlib.Path('output/error-types.txt').open('a').write(type(exc).__name__+'\n')
@@ -217,12 +232,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53270840166
-          name: numbers-retry5-0
-          path: /tmp/encrypted/numbers-retry5-0
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
           run-id: 53025165998
           name: final-numbers-voice
           path: /tmp/previous
@@ -318,7 +327,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: final-numbers-voice-v3
+          name: final-numbers-voice-v4
           path: audited.enc
           if-no-files-found: error
           retention-days: 90
